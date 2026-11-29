@@ -14,6 +14,7 @@ interface VerdictAndActionsProps {
   analysis: AnalysisResult;
   lang: Language;
   gender: Gender;
+  onEditTranscript?: () => void;
   onMoneyGate: (sentMoney: boolean) => void;
 }
 
@@ -21,6 +22,7 @@ export function VerdictAndActions({
   analysis,
   lang,
   gender,
+  onEditTranscript,
   onMoneyGate,
 }: VerdictAndActionsProps) {
   const playbook = analysis.playbookId ? PLAYBOOKS[analysis.playbookId] : null;
@@ -68,6 +70,15 @@ export function VerdictAndActions({
               {playbook && (
                 <div className="mt-1 inline-block rounded-full bg-black/20 px-3 py-0.5 text-xs font-bold">
                   {lang === 'hi' ? playbook.titleHi : playbook.titleEn}
+                </div>
+              )}
+              {analysis.aiSource && (
+                <div className="mt-1 ml-1.5 inline-block rounded-full bg-white/20 px-2.5 py-0.5 text-[11px] font-bold uppercase">
+                  {analysis.aiSource === 'groq'
+                    ? 'Groq AI'
+                    : analysis.aiSource === 'gemini'
+                    ? 'Gemini AI'
+                    : 'Offline Engine'}
                 </div>
               )}
             </div>
@@ -167,6 +178,16 @@ export function VerdictAndActions({
         flags={analysis.flags}
         lang={lang}
       />
+      {onEditTranscript && (
+        <div className="flex justify-end">
+          <button
+            onClick={onEditTranscript}
+            className="text-xs font-bold text-stone-500 underline hover:text-stone-900"
+          >
+            {lang === 'hi' ? 'गलत सुना? यहाँ सुधारें' : 'Heard wrong? Edit text'}
+          </button>
+        </div>
+      )}
 
       {/* B3: Say-This Lines (रुको बोल) */}
       {analysis.verdict !== 'no_clear_signs' && (

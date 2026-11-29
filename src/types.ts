@@ -1,6 +1,7 @@
 export type Language = 'hi' | 'en';
 export type Gender = 'male' | 'female';
-export type TtsProvider = 'webspeech' | 'kokoro';
+export type TtsProvider = 'auto' | 'deepgram' | 'kokoro' | 'webspeech';
+export type AiEngineSource = 'groq' | 'gemini' | 'local';
 
 export type VerdictLevel = 'very_likely_scam' | 'be_careful' | 'no_clear_signs';
 
@@ -47,6 +48,7 @@ export interface AnalysisResult {
   nextPredictionHi: string;
   nextPredictionEn: string;
   isShortOrUnclear: boolean;
+  aiSource?: AiEngineSource;
 }
 
 export interface SayThisLine {
@@ -102,4 +104,9 @@ export type AppScreen =
   | 'golden_hour'
   | 'evidence_kit'
   | 'family_loop'
+  | 'scam_drill'
+  | 'message_check'
+  | 'shopkeeper'
+  | 'notice_check'
+  | 'radar_digest'
   | 'privacy';

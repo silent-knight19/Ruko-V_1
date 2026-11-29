@@ -2,8 +2,10 @@ import type { Language, TtsProvider } from '../types';
 
 export interface TtsStatus {
   provider: TtsProvider;
+  lastUsedEngine: 'deepgram' | 'kokoro' | 'webspeech' | null;
   kokoroState: 'idle' | 'loading' | 'ready' | 'error';
   kokoroError?: string;
+  deepgramConfigured: boolean;
   isSpeaking: boolean;
 }
 
@@ -15,9 +17,13 @@ let activeAudio: HTMLAudioElement | null = null;
 type Listener = (status: TtsStatus) => void;
 const listeners = new Set<Listener>();
 
+const hasDeepgramKey = () => Boolean(import.meta.env.VITE_DEEPGRAM_API_KEY?.trim());
+
 let currentStatus: TtsStatus = {
-  provider: 'webspeech',
+  provider: 'auto',
+  lastUsedEngine: null,
   kokoroState: 'idle',
+  deepgramConfigured: hasDeepgramKey(),
   isSpeaking: false,
 };
 
@@ -52,7 +58,7 @@ export async function initKokoro(): Promise<boolean> {
   }
   if (kokoroLoadPromise) {
     await kokoroLoadPromise;
-    return currentStatus.kokoroState === 'ready';
+    return kokoroInstance !== null;
   }
 
   currentStatus.kokoroState = 'loading';
@@ -62,7 +68,9 @@ export async function initKokoro(): Promise<boolean> {
   kokoroLoadPromise = (async () => {
     try {
       const { KokoroTTS } = await import('kokoro-js');
-      const modelId = 'onnx-community/Kokoro-82M-v1.0-ONNX';
+      const modelId =
+        import.meta.env.VITE_KOKORO_MODEL_ID?.trim() ||
+        'onnx-community/Kokoro-82M-v1.0-ONNX';
       kokoroInstance = await KokoroTTS.from_pretrained(modelId, {
         dtype: 'q8',
         device: 'wasm',
@@ -95,6 +103,100 @@ export function stopSpeaking() {
   }
 }
 
+function playAudioBlob(blob: Blob): Promise<void> {
+  const url = URL.createObjectURL(blob);
+  return new Promise<void>((resolve, reject) => {
+    const el = new Audio(url);
+    activeAudio = el;
+    el.onended = () => {
+      URL.revokeObjectURL(url);
+      activeAudio = null;
+      currentStatus.isSpeaking = false;
+      notify();
+      resolve();
+    };
+    el.onerror = () => {
+      URL.revokeObjectURL(url);
+      activeAudio = null;
+      currentStatus.isSpeaking = false;
+      notify();
+      reject(new Error('Audio playback failed'));
+    };
+    void el.play().catch((err) => {
+      URL.revokeObjectURL(url);
+      activeAudio = null;
+      currentStatus.isSpeaking = false;
+      notify();
+      reject(err);
+    });
+  });
+}
+
+async function speakWithDeepgram(text: string): Promise<boolean> {
+  const apiKey = import.meta.env.VITE_DEEPGRAM_API_KEY?.trim();
+  if (!apiKey) return false;
+
+  const model = import.meta.env.VITE_DEEPGRAM_MODEL?.trim() || 'aura-2-thalia-en';
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 5000);
+
+  try {
+    currentStatus.isSpeaking = true;
+    currentStatus.lastUsedEngine = 'deepgram';
+    notify();
+
+    const res = await fetch(
+      `https://api.deepgram.com/v1/speak?model=${encodeURIComponent(model)}`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Token ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ text }),
+        signal: controller.signal,
+      }
+    );
+
+    if (!res.ok) {
+      throw new Error(`Deepgram HTTP ${res.status}`);
+    }
+
+    const blob = await res.blob();
+    await playAudioBlob(blob);
+    return true;
+  } catch (err) {
+    console.warn('Deepgram TTS failed, falling back to Kokoro:', err);
+    currentStatus.isSpeaking = false;
+    notify();
+    return false;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+async function speakWithKokoro(text: string): Promise<boolean> {
+  const ready = await initKokoro();
+  if (!ready || !kokoroInstance) return false;
+
+  try {
+    currentStatus.isSpeaking = true;
+    currentStatus.lastUsedEngine = 'kokoro';
+    notify();
+
+    // Kokoro-82M-v1.0-ONNX bundles en-us / en-gb voices; 'af_heart' is Grade A.
+    const audio = await kokoroInstance.generate(text, { voice: 'af_heart' });
+    const blob = audio.toBlob();
+    await playAudioBlob(blob);
+    return true;
+  } catch (err) {
+    console.warn('Kokoro TTS failed, falling back to Web Speech API:', err);
+    currentStatus.isSpeaking = false;
+    notify();
+    return false;
+  }
+}
+
 function speakWithWebSpeech(text: string, lang: Language): Promise<void> {
   return new Promise((resolve) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
@@ -118,6 +220,7 @@ function speakWithWebSpeech(text: string, lang: Language): Promise<void> {
     }
 
     currentStatus.isSpeaking = true;
+    currentStatus.lastUsedEngine = 'webspeech';
     notify();
 
     utterance.onend = () => {
@@ -135,68 +238,41 @@ function speakWithWebSpeech(text: string, lang: Language): Promise<void> {
   });
 }
 
+/**
+ * TTS Waterfall:
+ * - 'auto': Deepgram (Primary) -> Kokoro TTS (Fallback 1) -> Web Speech API (Final Fallback)
+ * - Or manual override for side-by-side testing.
+ */
 export async function speakText(text: string, lang: Language = 'hi'): Promise<void> {
   if (!text.trim()) return;
   stopSpeaking();
 
-  // Note: Kokoro-82M v1.0 primary voices are English-trained (e.g. af_heart, hm_omega).
-  // When Kokoro is selected and ready, we use Kokoro for English or test comparisons,
-  // and gracefully fall back to Web Speech API if Kokoro is unavailable or errors.
-  if (currentStatus.provider === 'kokoro') {
-    const ready = await initKokoro();
-    if (ready && kokoroInstance) {
-      try {
-        currentStatus.isSpeaking = true;
-        notify();
-        const voice = lang === 'hi' ? 'hf_alpha' : 'af_heart';
-        const audio = await kokoroInstance.generate(text, { voice });
-        const blob = audio.toBlob();
-        const url = URL.createObjectURL(blob);
+  const mode = currentStatus.provider;
 
-        await new Promise<void>((resolve) => {
-          const el = new Audio(url);
-          activeAudio = el;
-          el.onended = () => {
-            URL.revokeObjectURL(url);
-            activeAudio = null;
-            currentStatus.isSpeaking = false;
-            notify();
-            resolve();
-          };
-          el.onerror = () => {
-            URL.revokeObjectURL(url);
-            activeAudio = null;
-            currentStatus.isSpeaking = false;
-            notify();
-            resolve();
-          };
-          void el.play().catch(() => {
-            currentStatus.isSpeaking = false;
-            notify();
-            resolve();
-          });
-        });
-        return;
-      } catch {
-        // Fallback to Web Speech API if Kokoro fails on a specific input/voice
-        currentStatus.isSpeaking = false;
-        notify();
-      }
-    }
+  if (mode === 'deepgram' || mode === 'auto') {
+    const ok = await speakWithDeepgram(text);
+    if (ok) return;
+  }
+
+  const hasDevanagari = /[\u0900-\u097F]/.test(text);
+
+  if (mode === 'kokoro' || (mode === 'auto' && !hasDevanagari)) {
+    const ok = await speakWithKokoro(text);
+    if (ok) return;
   }
 
   await speakWithWebSpeech(text, lang);
 }
 
 export function triggerEmergencyAlert() {
-  // Haptic vibration for hard-of-hearing accessibility
   if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
     navigator.vibrate([300, 120, 300, 120, 500]);
   }
 
-  // Web Audio API urgent double-beep chime
   try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
     const now = ctx.currentTime;

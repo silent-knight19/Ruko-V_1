@@ -50,7 +50,7 @@ export function LiveGuardian({
 
   useEffect(() => {
     return () => {
-      listenerRef.current?.stop();
+      listenerRef.current?.abort();
       if (simTimerRef.current) window.clearTimeout(simTimerRef.current);
       stopSpeaking();
     };
@@ -104,7 +104,7 @@ export function LiveGuardian({
   };
 
   const startSimulatedCall = (scenario: DemoScenario) => {
-    listenerRef.current?.stop();
+    listenerRef.current?.abort();
     if (simTimerRef.current) window.clearTimeout(simTimerRef.current);
 
     setErrorMsg(null);

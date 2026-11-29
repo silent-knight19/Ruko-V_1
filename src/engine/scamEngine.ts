@@ -73,11 +73,12 @@ const CATEGORY_RULES: CategoryRule[] = [
   },
   {
     category: 'remote_access',
-    labelHi: 'स्क्रीन शेयर / रिमोट ऐप',
-    labelEn: 'Remote Access App',
+    labelHi: 'स्क्रीन शेयर / रिमोट ऐप / संदिग्ध लिंक',
+    labelEn: 'Remote Access / Suspicious Link',
     weight: 35,
     patterns: [
       /\b(anydesk|teamviewer|quicksupport|rustdesk|screen share|share screen|apk|download app|ऐप डाउनलोड|ऐप इंस्टॉल|स्क्रीन शेयर|कोड बताएं)\b/gi,
+      /(https?:\/\/[^\s]*\.(?:apk|xyz|top|tk|ml|ga|cf)\b|bit\.ly\/[^\s]+|tinyurl\.com\/[^\s]+)/gi,
     ],
   },
 ];

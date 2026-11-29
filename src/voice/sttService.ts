@@ -47,10 +47,19 @@ export class VoiceListener {
   private recognition: SpeechRecognitionInstance | null = null;
   private silenceTimer: number | null = null;
   private maxTimer: number | null = null;
-  private stopped = false;
+  private active = false;
+  private aborted = false;
+  private endFired = false;
+  private currentCallbacks: SttCallbacks | null = null;
 
   start(
-    options: { lang?: string; continuous?: boolean; silenceMs?: number; maxMs?: number },
+    options: {
+      lang?: string;
+      continuous?: boolean;
+      silenceMs?: number;
+      initialWaitMs?: number;
+      maxMs?: number;
+    },
     callbacks: SttCallbacks
   ): boolean {
     const Ctor = getSpeechRecognitionCtor();
@@ -59,8 +68,13 @@ export class VoiceListener {
       return false;
     }
 
-    this.stop();
-    this.stopped = false;
+    // Abort any previous session silently before starting a new one
+    this.abort();
+
+    this.active = true;
+    this.aborted = false;
+    this.endFired = false;
+    this.currentCallbacks = callbacks;
 
     const rec = new Ctor();
     rec.lang = options.lang ?? 'hi-IN';
@@ -70,16 +84,36 @@ export class VoiceListener {
 
     let accumulatedFinal = '';
 
-    const resetSilenceTimer = () => {
+    const triggerFinish = () => {
+      if (!this.active) return;
+      this.active = false;
+      this.clearTimers();
+      try {
+        rec.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      // Guarantee onEnd fires even if browser delays or skips onend
+      window.setTimeout(() => {
+        if (!this.endFired && !this.aborted) {
+          this.endFired = true;
+          this.currentCallbacks?.onEnd();
+        }
+      }, 250);
+    };
+
+    const resetSilenceTimer = (ms: number) => {
       if (this.silenceTimer) window.clearTimeout(this.silenceTimer);
-      const silenceMs = options.silenceMs ?? 2500;
       this.silenceTimer = window.setTimeout(() => {
-        this.stop();
-      }, silenceMs);
+        triggerFinish();
+      }, ms);
     };
 
     rec.onresult = (event) => {
-      resetSilenceTimer();
+      if (!this.active || this.aborted) return;
+      // Once user starts speaking, auto-finish after 1.5s (or configured silenceMs) of silence
+      resetSilenceTimer(options.silenceMs ?? 1500);
+
       let interim = '';
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const res = event.results[i];
@@ -95,7 +129,11 @@ export class VoiceListener {
     };
 
     rec.onerror = (event) => {
-      if (this.stopped) return;
+      if (this.aborted || this.endFired) return;
+      this.active = false;
+      this.clearTimers();
+      this.endFired = true;
+
       if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
         callbacks.onError('mic_blocked');
       } else if (event.error === 'no-speech') {
@@ -109,8 +147,9 @@ export class VoiceListener {
 
     rec.onend = () => {
       this.clearTimers();
-      if (!this.stopped) {
-        this.stopped = true;
+      this.active = false;
+      if (!this.aborted && !this.endFired) {
+        this.endFired = true;
         callbacks.onEnd();
       }
     };
@@ -118,30 +157,53 @@ export class VoiceListener {
     try {
       rec.start();
       this.recognition = rec;
-      resetSilenceTimer();
+      // Initial wait: give user slightly longer (4.5s) to start speaking, then 1.5s after speech
+      resetSilenceTimer(options.initialWaitMs ?? 4500);
       if (options.maxMs) {
         this.maxTimer = window.setTimeout(() => {
-          this.stop();
+          triggerFinish();
         }, options.maxMs);
       }
       return true;
     } catch {
+      this.active = false;
       callbacks.onError('unknown');
       return false;
     }
   }
 
+  /** Gracefully stops listening and triggers onEnd so the captured transcript is processed. */
   stop() {
     this.clearTimers();
-    if (!this.stopped) {
-      this.stopped = true;
+    if (this.active) {
+      this.active = false;
       try {
         this.recognition?.stop();
       } catch {
         // Ignore stop errors
       }
+      window.setTimeout(() => {
+        if (!this.endFired && !this.aborted) {
+          this.endFired = true;
+          this.currentCallbacks?.onEnd();
+        }
+      }, 200);
     }
     this.recognition = null;
+  }
+
+  /** Immediately cancels listening without firing onEnd (used on unmount / Clear / Back). */
+  abort() {
+    this.aborted = true;
+    this.active = false;
+    this.clearTimers();
+    try {
+      this.recognition?.abort();
+    } catch {
+      // Ignore abort errors
+    }
+    this.recognition = null;
+    this.currentCallbacks = null;
   }
 
   private clearTimers() {

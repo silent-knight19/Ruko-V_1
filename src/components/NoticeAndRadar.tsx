@@ -1,0 +1,296 @@
+import { useState } from 'react';
+import {
+  FileWarning,
+  KeyRound,
+  Radar,
+  ShieldAlert,
+  TrendingUp,
+  Volume2,
+} from 'lucide-react';
+import type { Language } from '../types';
+import { speakText } from '../voice/ttsService';
+
+interface NoticeAndSafeWordProps {
+  lang: Language;
+  safeWord: string;
+  onSaveSafeWord: (word: string) => void;
+  onBack: () => void;
+}
+
+export function NoticeAndSafeWord({
+  lang,
+  safeWord,
+  onSaveSafeWord,
+  onBack,
+}: NoticeAndSafeWordProps) {
+  const [checks, setChecks] = useState({
+    onWhatsapp: false,
+    asksMoney: false,
+    videoArrest: false,
+  });
+
+  const isFakeNotice = checks.onWhatsapp || checks.asksMoney || checks.videoArrest;
+
+  const askSafeWordHi =
+    'अगर आप सच में मेरे परिवार से हैं, तो हमारा गुप्त परिवार कोडवर्ड बताएं। वरना मैं अभी कॉल काट रहा हूँ।';
+  const askSafeWordEn =
+    'If you are really my family member, tell me our secret family safe-word. Otherwise I am hanging up now.';
+
+  return (
+    <div className="space-y-5">
+      {/* 1. Fake Police/Court Notice Verifier (vs CBI Abhay) */}
+      <div className="rounded-3xl border border-stone-200 bg-white p-6 shadow-xs">
+        <div className="flex items-center gap-3">
+          <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-red-100 text-red-700">
+            <FileWarning className="h-6 w-6" />
+          </span>
+          <div>
+            <h2 className="text-xl font-extrabold text-stone-900">
+              {lang === 'hi'
+                ? 'नकली पुलिस / CBI नोटिस जांचें'
+                : 'Fake Police / CBI Notice Check'}
+            </h2>
+            <p className="text-xs font-medium text-stone-600">
+              {lang === 'hi'
+                ? 'क्या आपको WhatsApp पर वारंट या समन मिला है?'
+                : 'Did you receive a warrant, summons, or court order on chat?'}
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-4 space-y-2">
+          {[
+            {
+              key: 'onWhatsapp' as const,
+              hi: 'नोटिस WhatsApp, Telegram या ईमेल से आया है',
+              en: 'Notice arrived on WhatsApp, Telegram, or unknown email',
+            },
+            {
+              key: 'videoArrest' as const,
+              hi: 'वीडियो कॉल पर पेशी या "डिजिटल अरेस्ट" लिखा है',
+              en: 'Mentions video-call interrogation or "Digital Arrest"',
+            },
+            {
+              key: 'asksMoney' as const,
+              hi: 'जांच या ज़मानत के लिए पैसे/UPI मांग रहे हैं',
+              en: 'Asks for money/UPI for verification or bail',
+            },
+          ].map((item) => (
+            <button
+              key={item.key}
+              onClick={() => setChecks((c) => ({ ...c, [item.key]: !c[item.key] }))}
+              className={`flex w-full items-center gap-3 rounded-2xl border-2 p-3.5 text-left text-sm font-bold transition ${
+                checks[item.key]
+                  ? 'border-red-700 bg-red-50 text-red-900'
+                  : 'border-stone-200 bg-stone-50 text-stone-800'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={checks[item.key]}
+                readOnly
+                className="h-5 w-5 accent-red-700"
+              />
+              <span>{lang === 'hi' ? item.hi : item.en}</span>
+            </button>
+          ))}
+        </div>
+
+        {isFakeNotice && (
+          <div className="mt-4 rounded-2xl bg-red-700 p-4 text-white">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-extrabold">
+                <ShieldAlert className="h-5 w-5 shrink-0" />
+                <span>
+                  {lang === 'hi'
+                    ? 'यह 100% नकली नोटिस है!'
+                    : 'This is a 100% FAKE Notice!'}
+                </span>
+              </div>
+              <button
+                onClick={() =>
+                  speakText(
+                    lang === 'hi'
+                      ? 'यह नकली नोटिस है। भारत में कोई भी पुलिस या CBI WhatsApp पर गिरफ्तारी वारंट नहीं भेजती।'
+                      : 'This is a fake notice. No Indian police or CBI sends arrest warrants on WhatsApp.',
+                    lang
+                  )
+                }
+                className="rounded-lg bg-white/20 p-2"
+              >
+                <Volume2 className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-1.5 text-sm text-red-50">
+              {lang === 'hi'
+                ? 'कोई भी भारतीय अदालत, पुलिस या CBI WhatsApp पर गिरफ्तारी वारंट नहीं भेजती और न ही वीडियो कॉल पर पैसे मांगती है।'
+                : 'No Indian court, police, or CBI sends arrest warrants on WhatsApp or demands money on video calls.'}
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* 2. Family Safe-Word against AI Voice Cloning */}
+      <div className="rounded-3xl border border-stone-200 bg-white p-6 shadow-xs">
+        <div className="flex items-center gap-3">
+          <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-amber-100 text-amber-800">
+            <KeyRound className="h-6 w-6" />
+          </span>
+          <div>
+            <h2 className="text-xl font-extrabold text-stone-900">
+              {lang === 'hi'
+                ? 'परिवार गुप्त कोडवर्ड (AI आवाज़ से बचाव)'
+                : 'Family Safe-Word (Anti-Voice-Clone)'}
+            </h2>
+            <p className="text-xs font-medium text-stone-600">
+              {lang === 'hi'
+                ? 'अगर कोई बेटे/बेटी की नकली AI आवाज़ में पैसे मांगे, तो यह कोडवर्ड पूछें।'
+                : 'If someone mimics your child’s voice in distress, ask this secret word.'}
+            </p>
+          </div>
+        </div>
+
+        <input
+          type="text"
+          value={safeWord}
+          onChange={(e) => onSaveSafeWord(e.target.value)}
+          placeholder={
+            lang === 'hi'
+              ? 'अपना गुप्त शब्द लिखें (जैसे: आम का पेड़)'
+              : 'Set secret word (e.g. Blue Scooter)'
+          }
+          className="mt-4 w-full rounded-xl border-2 border-stone-300 px-4 py-3 text-base font-bold text-stone-900 focus:border-amber-500 focus:outline-none"
+        />
+
+        <button
+          onClick={() => speakText(lang === 'hi' ? askSafeWordHi : askSafeWordEn, lang)}
+          className="mt-3 flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-stone-900 px-4 py-3 text-base font-extrabold text-white hover:bg-stone-800"
+        >
+          <Volume2 className="h-5 w-5" />
+          {lang === 'hi'
+            ? 'कॉलर से कोडवर्ड पूछें (बोलकर सुनाएं)'
+            : 'Ask Caller for Safe-Word (Play Aloud)'}
+        </button>
+      </div>
+
+      <button
+        onClick={onBack}
+        className="w-full rounded-xl border border-stone-300 bg-white py-3 text-sm font-bold text-stone-700"
+      >
+        {lang === 'hi' ? '← होम पर जाएं' : '← Back Home'}
+      </button>
+    </div>
+  );
+}
+
+interface CommunityRadarProps {
+  lang: Language;
+  checksCount: number;
+  scamsBlockedCount: number;
+  onBack: () => void;
+}
+
+const SAMPLE_RADAR_ALERTS = [
+  {
+    regionHi: 'दिल्ली / NCR',
+    regionEn: 'Delhi / NCR',
+    patternHi: 'बिजली मीटर कटने का SMS + .apk लिंक',
+    patternEn: 'Electricity disconnection SMS + .apk link',
+    trend: '+42%',
+  },
+  {
+    regionHi: 'मुंबई / पुणे',
+    regionEn: 'Mumbai / Pune',
+    patternHi: 'FedEx कस्टम पार्सल और नकली CBI वीडियो कॉल',
+    patternEn: 'FedEx customs parcel → Fake CBI video call',
+    trend: '+35%',
+  },
+  {
+    regionHi: 'जयपुर / लखनऊ',
+    regionEn: 'Jaipur / Lucknow',
+    patternHi: 'दुकानदारों को नकली "रिफंड QR" से UPI PIN ट्रिक',
+    patternEn: 'Fake "refund QR" UPI PIN trick on shopkeepers',
+    trend: '+28%',
+  },
+];
+
+export function CommunityRadar({
+  lang,
+  checksCount,
+  scamsBlockedCount,
+  onBack,
+}: CommunityRadarProps) {
+  return (
+    <div className="space-y-5">
+      {/* C5: Weekly Family Digest */}
+      <div className="rounded-3xl border-2 border-stone-900 bg-stone-900 p-6 text-white">
+        <div className="text-xs font-extrabold uppercase tracking-wide text-amber-400">
+          {lang === 'hi' ? 'साप्ताहिक परिवार सारांश' : 'Weekly Family Digest'}
+        </div>
+        <div className="mt-3 grid grid-cols-2 gap-3">
+          <div className="rounded-2xl bg-white/10 p-4 text-center">
+            <div className="text-3xl font-extrabold">{checksCount}</div>
+            <div className="mt-1 text-xs font-medium text-stone-300">
+              {lang === 'hi' ? 'कॉल / संदेश जांचे गए' : 'Calls / Msgs Checked'}
+            </div>
+          </div>
+          <div className="rounded-2xl bg-red-600/30 p-4 text-center ring-1 ring-red-400/40">
+            <div className="text-3xl font-extrabold text-red-300">{scamsBlockedCount}</div>
+            <div className="mt-1 text-xs font-medium text-red-100">
+              {lang === 'hi' ? 'खतरे पकड़े गए' : 'Scam Risks Caught'}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* C3: Community Scam Radar (clearly marked sample data per PRD) */}
+      <div className="rounded-3xl border border-stone-200 bg-white p-6 shadow-xs">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Radar className="h-6 w-6 text-red-700" />
+            <h2 className="text-xl font-extrabold text-stone-900">
+              {lang === 'hi' ? 'कम्युनिटी स्कैम रडार' : 'Community Scam Radar'}
+            </h2>
+          </div>
+          <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-900">
+            {lang === 'hi' ? 'नमूना डेटा' : 'Sample Data'}
+          </span>
+        </div>
+        <p className="mt-1 text-xs font-medium text-stone-500">
+          {lang === 'hi'
+            ? 'आपके आसपास हाल में रिपोर्ट किए जा रहे धोखे के तरीके:'
+            : 'Trending scam patterns reported nearby (demo sample data):'}
+        </p>
+
+        <div className="mt-4 space-y-2.5">
+          {SAMPLE_RADAR_ALERTS.map((item, idx) => (
+            <div
+              key={idx}
+              className="flex items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-stone-50 p-4"
+            >
+              <div>
+                <div className="text-xs font-extrabold uppercase text-red-700">
+                  {lang === 'hi' ? item.regionHi : item.regionEn}
+                </div>
+                <div className="mt-0.5 text-sm font-bold text-stone-900">
+                  {lang === 'hi' ? item.patternHi : item.patternEn}
+                </div>
+              </div>
+              <span className="flex items-center gap-1 rounded-xl bg-red-100 px-2.5 py-1 text-xs font-extrabold text-red-800">
+                <TrendingUp className="h-3.5 w-3.5" />
+                {item.trend}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <button
+        onClick={onBack}
+        className="w-full rounded-xl border border-stone-300 bg-white py-3 text-sm font-bold text-stone-700"
+      >
+        {lang === 'hi' ? '← होम पर जाएं' : '← Back Home'}
+      </button>
+    </div>
+  );
+}
