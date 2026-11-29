@@ -1,0 +1,334 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Mic,
+  PhoneOff,
+  Play,
+  Radio,
+  ShieldAlert,
+  Square,
+  Volume2,
+} from 'lucide-react';
+import { DEFAULT_SAY_THIS_LINES, DEMO_SCENARIOS, PLAYBOOKS, SCRIPT_STAGES } from '../data/playbooks';
+import { analyzeTranscript } from '../engine/scamEngine';
+import type { AnalysisResult, DemoScenario, Gender, Language } from '../types';
+import { VoiceListener, isSttSupported } from '../voice/sttService';
+import { speakText, stopSpeaking, triggerEmergencyAlert } from '../voice/ttsService';
+
+interface LiveGuardianProps {
+  lang: Language;
+  gender: Gender;
+  onFinishToVerdict: (transcript: string, analysis: AnalysisResult) => void;
+  onCancel: () => void;
+}
+
+export function LiveGuardian({
+  lang,
+  gender,
+  onFinishToVerdict,
+  onCancel,
+}: LiveGuardianProps) {
+  const [mode, setMode] = useState<'idle' | 'mic' | 'sim'>('idle');
+  const [transcript, setTranscript] = useState('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [alertFired, setAlertFired] = useState(false);
+
+  const listenerRef = useRef<VoiceListener | null>(null);
+  const simTimerRef = useRef<number | null>(null);
+
+  const analysis = analyzeTranscript(transcript);
+  const dangerPct = analysis.dangerScore;
+  const isRedAlert = analysis.verdict === 'very_likely_scam' || dangerPct >= 65;
+
+  // Fire emergency chime + vibration + spoken stop warning once when crossing threshold
+  useEffect(() => {
+    if (isRedAlert && !alertFired && mode !== 'idle') {
+      setAlertFired(true);
+      triggerEmergencyAlert();
+      void speakText('रुको! यह धोखा है, कॉल काटिए।', 'hi');
+    }
+  }, [isRedAlert, alertFired, mode]);
+
+  useEffect(() => {
+    return () => {
+      listenerRef.current?.stop();
+      if (simTimerRef.current) window.clearTimeout(simTimerRef.current);
+      stopSpeaking();
+    };
+  }, []);
+
+  const startMicLive = () => {
+    if (!isSttSupported()) {
+      setErrorMsg(
+        lang === 'hi'
+          ? 'इस ब्राउज़र में लाइव माइक समर्थित नहीं है। नीचे "सिमुलेट कॉल" आज़माएं।'
+          : 'Live mic is not supported in this browser. Try "Simulate Live Call" below.'
+      );
+      return;
+    }
+
+    setErrorMsg(null);
+    setAlertFired(false);
+    setTranscript('');
+    setMode('mic');
+
+    const listener = new VoiceListener();
+    listenerRef.current = listener;
+
+    listener.start(
+      { lang: 'hi-IN', continuous: true, silenceMs: 20000 },
+      {
+        onTranscript: (text) => {
+          setTranscript(text);
+        },
+        onEnd: () => {
+          setMode('idle');
+        },
+        onError: (code) => {
+          setMode('idle');
+          if (code === 'mic_blocked') {
+            setErrorMsg(
+              lang === 'hi'
+                ? 'माइक की अनुमति नहीं है। ब्राउज़र सेटिंग जांचें या सिमुलेट कॉल चलाएं।'
+                : 'Microphone blocked. Allow mic permission or use Simulate Live Call.'
+            );
+          } else {
+            setErrorMsg(
+              lang === 'hi'
+                ? 'सुनाई नहीं दे रहा, स्पीकर चालू करें या सिमुलेट कॉल चलाएं।'
+                : 'Cannot hear audio. Turn on speakerphone or use Simulate Live Call.'
+            );
+          }
+        },
+      }
+    );
+  };
+
+  const startSimulatedCall = (scenario: DemoScenario) => {
+    listenerRef.current?.stop();
+    if (simTimerRef.current) window.clearTimeout(simTimerRef.current);
+
+    setErrorMsg(null);
+    setAlertFired(false);
+    setTranscript('');
+    setMode('sim');
+
+    const lines = scenario.liveLines;
+    let idx = 0;
+
+    const pushNext = () => {
+      if (idx >= lines.length) {
+        setMode('idle');
+        return;
+      }
+      const nextLine = lines[idx];
+      idx += 1;
+      setTranscript((prev) => (prev ? `${prev} ${nextLine}` : nextLine));
+      simTimerRef.current = window.setTimeout(pushNext, 2200);
+    };
+
+    pushNext();
+  };
+
+  const stopLive = () => {
+    listenerRef.current?.stop();
+    if (simTimerRef.current) window.clearTimeout(simTimerRef.current);
+    stopSpeaking();
+    setMode('idle');
+  };
+
+  const playbook = analysis.playbookId ? PLAYBOOKS[analysis.playbookId] : null;
+  const sayLines = playbook ? playbook.sayThisLines : DEFAULT_SAY_THIS_LINES;
+
+  return (
+    <div className="space-y-4">
+      {/* Privacy notice (Workflow B step 2) */}
+      <div className="rounded-2xl border border-stone-200 bg-stone-100 px-4 py-3 text-xs font-semibold text-stone-700">
+        {lang === 'hi'
+          ? 'Ruko स्पीकरफोन सुनेगा। कुछ भी रिकॉर्ड या सेव नहीं होता। कभी भी रोकें।'
+          : 'Ruko listens to speakerphone only. Nothing is recorded or stored. Stop anytime.'}
+      </div>
+
+      {/* Full-screen style Red Takeover Banner when threshold crossed */}
+      {isRedAlert && (
+        <div className="animate-emergency-flash rounded-3xl border-4 border-red-950 p-6 text-white shadow-2xl">
+          <div className="flex items-center gap-3">
+            <ShieldAlert className="h-12 w-12 shrink-0" />
+            <div>
+              <h2 className="text-3xl font-extrabold leading-tight">
+                {lang === 'hi' ? 'रुको! यह धोखा है!' : 'STOP! THIS IS A SCAM!'}
+              </h2>
+              <p className="text-lg font-bold text-red-100">
+                {lang === 'hi' ? 'अभी कॉल काटिए — कोई पैसे या OTP न दें।' : 'Hang up now — do not pay or share OTP.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4 space-y-2">
+            {sayLines.slice(0, 2).map((line) => {
+              const hiText = gender === 'male' ? line.maleHi : line.femaleHi;
+              return (
+                <button
+                  key={line.id}
+                  onClick={() => speakText(hiText, 'hi')}
+                  className="flex w-full items-center justify-between gap-3 rounded-2xl bg-white p-4 text-left text-stone-900 shadow-md hover:bg-red-50"
+                >
+                  <span className="text-lg font-extrabold">{hiText}</span>
+                  <Volume2 className="h-6 w-6 shrink-0 text-red-700" />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Danger Meter + Stage Ladder */}
+      <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
+        <div className="flex items-center justify-between text-sm font-extrabold">
+          <span className="text-stone-700">
+            {lang === 'hi' ? 'खतरे का मीटर (Danger Meter)' : 'Danger Meter'}
+          </span>
+          <span className={dangerPct >= 65 ? 'text-red-700' : 'text-amber-700'}>
+            {dangerPct}%
+          </span>
+        </div>
+        <div className="mt-2 h-4 w-full overflow-hidden rounded-full bg-stone-200">
+          <div
+            className={`h-full transition-all duration-500 ${
+              dangerPct >= 65
+                ? 'bg-red-600'
+                : dangerPct >= 25
+                ? 'bg-amber-500'
+                : 'bg-emerald-500'
+            }`}
+            style={{ width: `${Math.max(8, dangerPct)}%` }}
+          />
+        </div>
+
+        {/* Script stages */}
+        <div className="mt-4 flex flex-wrap gap-1.5">
+          {SCRIPT_STAGES.map((st) => {
+            const active = analysis.reachedStages.includes(st.id);
+            const current = analysis.currentStage === st.id && analysis.reachedStages.length > 0;
+            return (
+              <span
+                key={st.id}
+                className={`rounded-lg px-2.5 py-1 text-xs font-bold ${
+                  current
+                    ? 'bg-red-700 text-white'
+                    : active
+                    ? 'bg-red-100 text-red-900'
+                    : 'bg-stone-100 text-stone-400'
+                }`}
+              >
+                {lang === 'hi' ? st.labelHi : st.labelEn}
+              </span>
+            );
+          })}
+        </div>
+
+        <div className="mt-3 rounded-xl bg-amber-50 p-3 text-sm font-bold text-amber-950">
+          {lang === 'hi' ? analysis.nextPredictionHi : analysis.nextPredictionEn}
+        </div>
+      </div>
+
+      {/* Rolling Transcript */}
+      <div className="min-h-[110px] rounded-2xl border border-stone-200 bg-white p-4">
+        <div className="mb-1.5 flex items-center justify-between text-xs font-bold text-stone-500">
+          <span className="flex items-center gap-1.5">
+            {mode !== 'idle' && <Radio className="h-4 w-4 animate-pulse text-red-600" />}
+            {lang === 'hi' ? 'लाइव बातचीत:' : 'Live Transcript:'}
+          </span>
+          {mode !== 'idle' && (
+            <button
+              onClick={stopLive}
+              className="flex items-center gap-1 rounded-lg bg-stone-900 px-3 py-1 text-white"
+            >
+              <Square className="h-3 w-3" />
+              {lang === 'hi' ? 'रोकें' : 'Stop'}
+            </button>
+          )}
+        </div>
+        <p className="text-base leading-relaxed text-stone-900">
+          {analysis.maskedTranscript || (
+            <span className="text-stone-400">
+              {lang === 'hi'
+                ? 'कॉल को स्पीकर पर डालें या नीचे से डेमो कॉल चलाएं...'
+                : 'Put call on speakerphone or run a simulated call below...'}
+            </span>
+          )}
+        </p>
+      </div>
+
+      {errorMsg && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-bold text-amber-950">
+          {errorMsg}
+        </div>
+      )}
+
+      {/* Controls */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {mode === 'idle' ? (
+          <button
+            onClick={startMicLive}
+            className="flex min-h-[58px] items-center justify-center gap-2 rounded-2xl bg-red-700 px-5 py-4 text-lg font-extrabold text-white hover:bg-red-600"
+          >
+            <Mic className="h-6 w-6" />
+            <span>{lang === 'hi' ? 'माइक से सुनें (स्पीकर)' : 'Listen via Speaker Mic'}</span>
+          </button>
+        ) : (
+          <button
+            onClick={stopLive}
+            className="flex min-h-[58px] items-center justify-center gap-2 rounded-2xl bg-stone-900 px-5 py-4 text-lg font-extrabold text-white"
+          >
+            <Square className="h-5 w-5" />
+            <span>{lang === 'hi' ? 'सुनना बंद करें' : 'Stop Listening'}</span>
+          </button>
+        )}
+
+        <button
+          onClick={() => {
+            stopLive();
+            if (transcript.trim()) {
+              onFinishToVerdict(transcript, analysis);
+            } else {
+              onCancel();
+            }
+          }}
+          className="flex min-h-[58px] items-center justify-center gap-2 rounded-2xl border-2 border-stone-900 bg-white px-5 py-4 text-lg font-extrabold text-stone-900 hover:bg-stone-100"
+        >
+          <PhoneOff className="h-5 w-5" />
+          <span>
+            {transcript.trim()
+              ? lang === 'hi'
+                ? 'कॉल काट दी — आगे बढ़ें'
+                : 'Hung Up — Next Step'
+              : lang === 'hi'
+              ? 'वापस जाएं'
+              : 'Back'}
+          </span>
+        </button>
+      </div>
+
+      {/* Stage-Safe Simulated Live Calls */}
+      <div className="rounded-2xl border border-stone-200 bg-white p-4">
+        <div className="mb-2 text-xs font-extrabold uppercase tracking-wide text-stone-500">
+          {lang === 'hi'
+            ? 'स्टेज डेमो / बिना माइक के लाइव कॉल टेस्ट करें:'
+            : 'Stage-Safe Simulated Live Calls (No Mic Needed):'}
+        </div>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {DEMO_SCENARIOS.slice(0, 4).map((sc) => (
+            <button
+              key={sc.id}
+              onClick={() => startSimulatedCall(sc)}
+              className="flex items-center justify-between rounded-xl border border-stone-200 bg-stone-50 px-3 py-2.5 text-left text-xs font-bold text-stone-800 hover:border-red-300 hover:bg-red-50"
+            >
+              <span>{lang === 'hi' ? sc.titleHi : sc.titleEn}</span>
+              <Play className="h-4 w-4 shrink-0 text-red-700" />
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

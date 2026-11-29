@@ -1,0 +1,283 @@
+import { PLAYBOOKS } from '../data/playbooks';
+import type {
+  AnalysisResult,
+  DetectedFlag,
+  FlagCategory,
+  PlaybookId,
+  ScriptStage,
+  VerdictLevel,
+} from '../types';
+
+interface CategoryRule {
+  category: FlagCategory;
+  labelHi: string;
+  labelEn: string;
+  weight: number;
+  patterns: RegExp[];
+}
+
+const CATEGORY_RULES: CategoryRule[] = [
+  {
+    category: 'urgency',
+    labelHi: 'जल्दबाज़ी / समय सीमा',
+    labelEn: 'Urgency / Deadline',
+    weight: 15,
+    patterns: [
+      /\b(abhi|turant|immediately|urgent|urgently|right now|today only|within \d+ (?:hour|hours|min|mins|minute|minutes)|2 ghante|दो घंटे|अभी|तुरंत|जल्दी|आज रात|5 मिनट|कुछ मिनट)\b/gi,
+    ],
+  },
+  {
+    category: 'authority',
+    labelHi: 'नकली अधिकारी / संस्था',
+    labelEn: 'Claimed Authority',
+    weight: 20,
+    patterns: [
+      /\b(police|cbi|ncb|ed|customs|trai|cyber cell|crime branch|income tax|rbi|sbi|hdfc|icici|fedex|dhl|courthouse|supreme court|police station|head office|पुलिस|सीबीआई|कस्टम|क्राइम ब्रांच|साइबर सेल|बिजली विभाग|बिजली ऑफिस|बैंक|थाने|अधिकारी|इंस्पेक्टर)\b/gi,
+    ],
+  },
+  {
+    category: 'fear',
+    labelHi: 'डर / गिरफ्तारी / नुकसान की धमकी',
+    labelEn: 'Fear / Legal Threat',
+    weight: 25,
+    patterns: [
+      /\b(arrest|warrant|digital arrest|money laundering|drugs|illegal|case|fir|jail|court|sim block|account freeze|band ho jayega|kat jayegi|accident|गिरफ्तार|गिरफ्तारी|अरेस्ट|वारंट|केस|जेल|ड्रग्स|अवैध|बंद हो|बंद हो जाएगा|काट दी जाएगी|कनेक्शन|एक्सीडेंट|मुसीबत)\b/gi,
+    ],
+  },
+  {
+    category: 'isolation',
+    labelHi: 'अकेला करना / चुप रहने को कहना',
+    labelEn: 'Isolation / Secrecy',
+    weight: 28,
+    patterns: [
+      /\b(don'?t tell anyone|do not tell|stay on video|don'?t hang up|mat batana|kisi ko mat|phone mat katna|video call band mat|किसी को मत बताना|किसी से बात मत करना|किसी को फोन मत|वीडियो कॉल|कॉल मत काटना|बंद मत करना)\b/gi,
+    ],
+  },
+  {
+    category: 'payment',
+    labelHi: 'पैसे / UPI / QR की मांग',
+    labelEn: 'Payment / QR Demand',
+    weight: 35,
+    patterns: [
+      /\b(upi|safe account|transfer|deposit|fine|penalty|fee|refund|lottery|prize|cashback|qr code|scan|pay|rs\.?|rupees|पैसे|रुपये|ट्रांसफर|भेजें|भेजो|जमा|सेफ अकाउंट|क्यूआर|स्कैन|इनाम|लॉटरी|रिफंड|जुर्माना)\b/gi,
+    ],
+  },
+  {
+    category: 'sensitive_data',
+    labelHi: 'OTP / PIN / गोपनीय जानकारी',
+    labelEn: 'OTP / PIN / Sensitive Data',
+    weight: 35,
+    patterns: [
+      /\b(otp|pin|upi pin|cvv|password|aadhaar|aadhar|pan card|atm|card number|ओटीपी|पिन|पासवर्ड|आधार|कार्ड नंबर|सीवीवी)\b/gi,
+    ],
+  },
+  {
+    category: 'remote_access',
+    labelHi: 'स्क्रीन शेयर / रिमोट ऐप',
+    labelEn: 'Remote Access App',
+    weight: 35,
+    patterns: [
+      /\b(anydesk|teamviewer|quicksupport|rustdesk|screen share|share screen|apk|download app|ऐप डाउनलोड|ऐप इंस्टॉल|स्क्रीन शेयर|कोड बताएं)\b/gi,
+    ],
+  },
+];
+
+// Negation phrases in genuine reminders (e.g. "किसी OTP की जरूरत नहीं है")
+const NEGATED_OTP_PATTERN =
+  /(otp|pin|पैसे|ओटीपी|पिन)\s*(की जरूरत नहीं|नहीं चाहिए|न दें|not required|no need)/gi;
+
+export function maskSensitiveInfo(text: string): {
+  maskedText: string;
+  hadSensitiveData: boolean;
+} {
+  let hadSensitiveData = false;
+  let masked = text;
+
+  // Mask 12-digit Aadhaar-like numbers (with optional spaces/dashes)
+  masked = masked.replace(/\b(\d{4}[\s-]?\d{4}[\s-]?\d{4})\b/g, () => {
+    hadSensitiveData = true;
+    return '[XXXX-XXXX-XXXX]';
+  });
+
+  // Mask 16-digit card numbers
+  masked = masked.replace(/\b(\d{4}[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{4})\b/g, () => {
+    hadSensitiveData = true;
+    return '[CARD-MASKED]';
+  });
+
+  // Mask 4-6 digit numbers when near OTP / PIN keywords
+  masked = masked.replace(
+    /((?:otp|pin|ओटीपी|पिन|code|कोड)\D{0,15})(\b\d{4,6}\b)/gi,
+    (_m, prefix: string) => {
+      hadSensitiveData = true;
+      return `${prefix}[XXXX]`;
+    }
+  );
+
+  return { maskedText: masked, hadSensitiveData };
+}
+
+function detectPlaybook(text: string, categories: FlagCategory[]): PlaybookId | null {
+  const lower = text.toLowerCase();
+
+  if (
+    /(digital arrest|cbi|ncb|ed|crime branch|money laundering|सीबीआई|डिजिटल अरेस्ट|वारंट|वीडियो कॉल)/i.test(
+      lower
+    )
+  ) {
+    return 'digital_arrest';
+  }
+  if (/(courier|parcel|fedex|dhl|customs|drugs|कूरियर|पार्सल|कस्टम|ड्रग्स)/i.test(lower)) {
+    return 'courier_parcel';
+  }
+  if (/(electricity|bijli|power cut|meter|बिजली|मीटर|कनेक्शन)/i.test(lower)) {
+    return 'electricity';
+  }
+  if (/(kyc|sim|trai|account freeze|बैंक|खाता|सिम|केवाईसी)/i.test(lower)) {
+    return 'bank_kyc';
+  }
+  if (/(lottery|prize|refund|cashback|qr|लॉटरी|इनाम|रिफंड|क्यूआर|स्कैन)/i.test(lower)) {
+    return 'lottery_refund';
+  }
+  if (/(son|daughter|accident|hospital|बेटा|बेटी|एक्सीडेंट|अस्पताल)/i.test(lower)) {
+    return 'family_emergency';
+  }
+  if (categories.length >= 2) {
+    return 'digital_arrest';
+  }
+  return null;
+}
+
+function computeStages(categories: FlagCategory[]): {
+  currentStage: ScriptStage;
+  reachedStages: ScriptStage[];
+} {
+  const reached: ScriptStage[] = [];
+  if (categories.length > 0) reached.push('hook');
+  if (categories.includes('authority')) reached.push('authority');
+  if (categories.includes('fear') || categories.includes('urgency')) reached.push('fear');
+  if (categories.includes('isolation')) reached.push('isolation');
+  if (
+    categories.includes('payment') ||
+    categories.includes('sensitive_data') ||
+    categories.includes('remote_access')
+  ) {
+    reached.push('payment');
+  }
+
+  const order: ScriptStage[] = ['hook', 'authority', 'fear', 'isolation', 'payment'];
+  const currentStage = reached.length > 0 ? reached[reached.length - 1] : 'hook';
+  // Ensure earlier stages are visually filled up to currentStage
+  const maxIdx = order.indexOf(currentStage);
+  const filled = reached.length > 0 ? order.slice(0, maxIdx + 1) : [];
+
+  return { currentStage, reachedStages: filled };
+}
+
+export function analyzeTranscript(rawText: string): AnalysisResult {
+  const { maskedText, hadSensitiveData } = maskSensitiveInfo(rawText.trim());
+  const wordCount = maskedText.split(/\s+/).filter(Boolean).length;
+  const isShortOrUnclear = wordCount < 4;
+
+  // Strip negated genuine phrases before matching red flags
+  const sanitizedForCheck = maskedText.replace(NEGATED_OTP_PATTERN, ' ');
+
+  const flags: DetectedFlag[] = [];
+  const seenSpans = new Set<string>();
+
+  for (const rule of CATEGORY_RULES) {
+    for (const pattern of rule.patterns) {
+      const regex = new RegExp(pattern.source, pattern.flags);
+      let match: RegExpExecArray | null;
+      while ((match = regex.exec(sanitizedForCheck)) !== null) {
+        const matchedText = match[0];
+        const startIndex = match.index;
+        const endIndex = startIndex + matchedText.length;
+        const spanKey = `${startIndex}-${endIndex}`;
+        if (!seenSpans.has(spanKey)) {
+          seenSpans.add(spanKey);
+          flags.push({
+            category: rule.category,
+            matchedText,
+            startIndex,
+            endIndex,
+            labelHi: rule.labelHi,
+            labelEn: rule.labelEn,
+          });
+        }
+      }
+    }
+  }
+
+  flags.sort((a, b) => a.startIndex - b.startIndex);
+
+  const categoriesPresent = Array.from(new Set(flags.map((f) => f.category)));
+
+  let dangerScore = 0;
+  for (const cat of categoriesPresent) {
+    const rule = CATEGORY_RULES.find((r) => r.category === cat);
+    if (rule) dangerScore += rule.weight;
+  }
+  if (hadSensitiveData) dangerScore += 20;
+  dangerScore = Math.min(100, dangerScore);
+
+  const hasCriticalAsk =
+    categoriesPresent.includes('payment') ||
+    categoriesPresent.includes('sensitive_data') ||
+    categoriesPresent.includes('remote_access');
+
+  const hasPressure =
+    categoriesPresent.includes('authority') ||
+    categoriesPresent.includes('fear') ||
+    categoriesPresent.includes('isolation');
+
+  let verdict: VerdictLevel = 'no_clear_signs';
+  if ((hasCriticalAsk && hasPressure) || categoriesPresent.length >= 3 || dangerScore >= 65) {
+    verdict = 'very_likely_scam';
+  } else if (categoriesPresent.length >= 1 || dangerScore >= 20) {
+    verdict = 'be_careful';
+  }
+
+  const playbookId = detectPlaybook(maskedText, categoriesPresent);
+  const { currentStage, reachedStages } = computeStages(categoriesPresent);
+
+  let reasonHi = 'कोई साफ संकेत नहीं मिला, पर यह सुरक्षा की गारंटी नहीं है।';
+  let reasonEn = 'No clear scam signs found, but this is never a guarantee.';
+
+  if (verdict === 'very_likely_scam') {
+    reasonHi = 'कॉलर डर, नकली अधिकार या पैसे/OTP की मांग कर रहा है — यह धोखे का पक्का पैटर्न है।';
+    reasonEn = 'Caller uses fear, fake authority, or asks for money/OTP — a classic scam pattern.';
+  } else if (verdict === 'be_careful') {
+    reasonHi = 'कुछ संदिग्ध संकेत मिले हैं। बिना परिवार से पूछे कोई कदम न उठाएं।';
+    reasonEn = 'Suspicious pressure signs detected. Do not act without checking with family.';
+  } else if (isShortOrUnclear) {
+    reasonHi = 'जानकारी बहुत कम है। शक हो तो कॉल काटें और 1930 पर बात करें।';
+    reasonEn = 'Too little detail to be sure. If in doubt, hang up and call 1930.';
+  }
+
+  const playbook = playbookId ? PLAYBOOKS[playbookId] : PLAYBOOKS.digital_arrest;
+  const prediction =
+    categoriesPresent.length > 0
+      ? playbook.stagePredictions[currentStage]
+      : {
+          hi: 'सावधान रहें: कोई भी असली संस्था फोन पर पैसे या OTP नहीं मांगती।',
+          en: 'Stay alert: genuine agencies never demand money or OTPs over the phone.',
+        };
+
+  return {
+    maskedTranscript: maskedText,
+    hadSensitiveData,
+    verdict,
+    dangerScore,
+    flags,
+    categoriesPresent,
+    currentStage,
+    reachedStages,
+    playbookId,
+    reasonHi,
+    reasonEn,
+    nextPredictionHi: prediction.hi,
+    nextPredictionEn: prediction.en,
+    isShortOrUnclear,
+  };
+}

@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/types.ts","./src/components/actionpaths.tsx","./src/components/highlightedtranscript.tsx","./src/components/liveguardian.tsx","./src/components/topbar.tsx","./src/components/verdictandactions.tsx","./src/data/playbooks.ts","./src/engine/scamengine.ts","./src/voice/sttservice.ts","./src/voice/ttsservice.ts"],"version":"5.7.3"}
