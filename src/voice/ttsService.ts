@@ -225,6 +225,7 @@ async function speakWithDeepgramProxy(text: string, lang: Language, seq: number)
     await playAudioBlob(blob, seq);
     return true;
   } catch {
+    if (seq !== speechSeqId) return true;
     currentStatus.isSpeaking = false;
     notify();
     return false;
@@ -273,6 +274,7 @@ async function speakWithDeepgram(text: string, lang: Language, seq: number): Pro
     await playAudioBlob(blob, seq);
     return true;
   } catch (err) {
+    if (seq !== speechSeqId) return true;
     const msg = err instanceof Error ? err.message : 'Deepgram TTS failed';
     console.warn('Deepgram TTS failed, falling back:', err);
     currentStatus.lastError = msg;
@@ -300,6 +302,7 @@ async function speakWithKokoro(text: string, seq: number): Promise<boolean> {
     await playAudioBlob(blob, seq);
     return true;
   } catch (err) {
+    if (seq !== speechSeqId) return true;
     console.warn('Kokoro TTS failed, falling back to Web Speech API:', err);
     currentStatus.isSpeaking = false;
     notify();

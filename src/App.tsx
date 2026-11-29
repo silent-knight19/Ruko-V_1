@@ -68,7 +68,13 @@ export function App() {
   const [trustedContact, setTrustedContact] = useState<TrustedContact>(() => {
     try {
       const saved = localStorage.getItem('ruko_trusted_contact');
-      return saved ? (JSON.parse(saved) as TrustedContact) : { name: '', phone: '' };
+      const parsed: unknown = saved ? JSON.parse(saved) : null;
+      if (parsed && typeof parsed === 'object' &&
+          typeof (parsed as TrustedContact).name === 'string' &&
+          typeof (parsed as TrustedContact).phone === 'string') {
+        return { name: (parsed as TrustedContact).name, phone: (parsed as TrustedContact).phone };
+      }
+      return { name: '', phone: '' };
     } catch {
       return { name: '', phone: '' };
     }
@@ -102,7 +108,8 @@ export function App() {
   const handleSaveContact = (c: TrustedContact) => {
     setTrustedContact(c);
     try {
-      localStorage.setItem('ruko_trusted_contact', JSON.stringify(c));
+      if (!c.name && !c.phone) localStorage.removeItem('ruko_trusted_contact');
+      else localStorage.setItem('ruko_trusted_contact', JSON.stringify(c));
     } catch {
       // Ignore storage errors
     }
@@ -262,7 +269,7 @@ export function App() {
 
     // Instant safety-first display if local engine or Live Guardian floor already detects a critical scam
     if (effectiveBaseline.verdict === 'very_likely_scam') {
-      setAnalysis({ ...effectiveBaseline, aiSource: sessionFloor?.aiSource || 'local' });
+      setAnalysis({ ...effectiveBaseline, aiSource: effectiveBaseline.aiSource || 'local' });
       setChecksCount((c) => c + 1);
       setScamsBlockedCount((c) => c + 1);
       setEvidence(buildEvidence(effectiveBaseline));
@@ -886,7 +893,8 @@ export function App() {
             onSaveSafeWord={(w) => {
               setSafeWord(w);
               try {
-                localStorage.setItem('ruko_safe_word', w);
+                if (!w) localStorage.removeItem('ruko_safe_word');
+                else localStorage.setItem('ruko_safe_word', w);
               } catch {
                 // Ignore storage errors
               }
@@ -915,7 +923,7 @@ export function App() {
             <ul className="space-y-2 text-sm font-medium text-stone-700">
               <li>• {lang === 'hi' ? 'कोई अकाउंट या लॉगिन नहीं।' : 'No account or login required.'}</li>
               <li>• {lang === 'hi' ? 'टाइप की गई जांच पूरी तरह ऑफ़लाइन/डिवाइस पर हो सकती है; Ruko कोई ऑडियो सेव नहीं करता।' : 'Typed checks work locally; Ruko never stores audio recordings.'}</li>
-              <li>• {lang === 'hi' ? 'आवाज़ से बोलने पर ब्राउज़र/क्लाउड स्पीच ट्रांसक्रिप्शन का उपयोग होता है, और टेक्स्ट से OTP/PIN/आधार पहले ही छुपा दिए जाते हैं।' : 'Voice input uses browser or cloud speech transcription; OTPs, PINs, and Aadhaar numbers are masked in the transcript before cloud AI checks.'}</li>
+              <li>• {lang === 'hi' ? 'आवाज़ ब्राउज़र या क्लाउड स्पीच सेवा को भेजी जा सकती है। AI जांच से पहले गोपनीय नंबर छुपाने का प्रयास किया जाता है। असली OTP/PIN कभी न बोलें।' : 'Voice input can send raw speech to browser or cloud speech services. Transcript masking before cloud AI checks is best-effort. Never speak real credentials.'}</li>
               <li>• {lang === 'hi' ? 'यह केवल सलाह है, 1930 का विकल्प नहीं।' : 'Guidance only — never a replacement for 1930.'}</li>
             </ul>
           </div>

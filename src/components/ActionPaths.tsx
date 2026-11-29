@@ -225,8 +225,8 @@ export function ActionPaths({
 
           <p className="text-xs font-semibold text-stone-600">
           {lang === 'hi'
-            ? 'पहले से भरी राशि या समय केवल सुझाव हैं — 1930 पर बताने से पहले सही विवरण जांच लें।'
-            : 'Pre-filled values are suggestions from the transcript — please verify exact loss and time before reporting.'}
+            ? 'पहले से भरी जानकारी केवल सुझाव है। भेजने से पहले राशि, समय, नंबर और संदेश जांच लें; चुनी हुई जानकारी WhatsApp पर जाएगी।'
+            : 'Pre-filled values are suggestions. Verify loss, time, recipient and the message before sharing; WhatsApp receives the details you choose to share.'}
         </p>
 
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">

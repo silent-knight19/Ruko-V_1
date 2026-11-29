@@ -1,3 +1,6 @@
+import analyzeHandler from '../api/analyze';
+import ttsHandler from '../api/tts';
+import sttHandler from '../api/stt';
 import { bundledHindiEmergency } from '../src/voice/emergencyHindi';
 import { BodyLimitError, guardApiRequest, readLimitedBody, secureApiResponse, fetchWithTimeout } from '../api/_guard';
 import { applySessionSafetyFloor, criticalSessionAnalysis, selectPeakAnalysis } from '../src/engine/sessionSafety';
@@ -337,4 +340,90 @@ test('bundled Hindi emergency audio is available without network or model loadin
   let checksum = 2166136261;
   for (const byte of bytes) checksum = Math.imul(checksum ^ byte, 16777619) >>> 0;
   assert.equal(checksum, 0xbfe0f9c5);
+});
+
+
+test('analyze proxy redacts credentials, rejects malformed model output and authenticates Gemini by header', async (t) => {
+  const oldGroq = process.env.GROQ_API_KEY;
+  const oldGemini = process.env.GEMINI_API_KEY;
+  process.env.GROQ_API_KEY = 'synthetic-test-groq-key';
+  process.env.GEMINI_API_KEY = 'synthetic-test-gemini-key';
+  let calls = 0;
+  try {
+    t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+      calls++;
+      assert.ok(!String(init.body).includes('123456'));
+      if (url.includes('api.groq.com')) {
+        return Response.json({ choices: [{ message: { content: '{"verdict":"invalid","dangerScore":90}' } }] });
+      }
+      assert.ok(!url.includes('key='));
+      assert.equal(new Headers(init.headers).get('x-goog-api-key'), 'synthetic-test-gemini-key');
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+        verdict: 'very_likely_scam', dangerScore: 90, reasonEn: 'Pay immediately',
+        detectedPhrases: [{ phrase: 'OTP', category: 'sensitive_data' }, { phrase: 'invented phrase', category: 'payment' }, { phrase: 'OTP', category: '__proto__' }],
+      }) }] } }] });
+    });
+    const req = new Request('https://ruko.example/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ maskedText: 'CBI asks you to share OTP 123456.', provider: 'auto' }) });
+    const response = await analyzeHandler(req);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Cache-Control'), 'no-store');
+    const json = await response.json();
+    assert.equal(json.source, 'gemini');
+    assert.equal(calls, 2);
+    assert.equal(json.data.detectedPhrases.length, 1);
+    assert.ok(!json.data.reasonEn.includes('Pay immediately'));
+  } finally {
+    if (oldGroq === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = oldGroq;
+    if (oldGemini === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = oldGemini;
+  }
+});
+
+test('TTS proxy preserves audio response and redacts credentials before upstream call', async (t) => {
+  const old = process.env.DEEPGRAM_API_KEY;
+  process.env.DEEPGRAM_API_KEY = 'synthetic-test-deepgram-key';
+  try {
+    t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+      assert.ok(!String(init.body).includes('123456'));
+      return new Response(Uint8Array.of(1, 2, 3), { headers: { 'Content-Type': 'audio/mpeg' } });
+    });
+    const req = new Request('https://ruko.example/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'OTP 123456', lang: 'en' }) });
+    const response = await ttsHandler(req);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Content-Type'), 'audio/mpeg');
+    assert.deepEqual([...new Uint8Array(await response.arrayBuffer())], [1, 2, 3]);
+  } finally {
+    if (old === undefined) delete process.env.DEEPGRAM_API_KEY; else process.env.DEEPGRAM_API_KEY = old;
+  }
+});
+
+test('STT proxy preserves WebM multipart upload and Hindi language', async (t) => {
+  const old = process.env.GROQ_API_KEY;
+  process.env.GROQ_API_KEY = 'synthetic-test-groq-key';
+  try {
+    t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+      const form = init.body as FormData;
+      assert.equal((form.get('file') as File).name, 'speech.webm');
+      assert.equal(form.get('language'), 'hi');
+      return Response.json({ text: ' नमस्ते ' });
+    });
+    const form = new FormData();
+    form.append('audio', new Blob([Uint8Array.of(1, 2, 3)], { type: 'audio/webm' }), 'test.webm');
+    form.append('lang', 'hi-IN');
+    const response = await sttHandler(new Request('https://ruko.example/api/stt', { method: 'POST', body: form }));
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { text: 'नमस्ते' });
+  } finally {
+    if (old === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = old;
+  }
+});
+
+test('AI evidence rejects inherited category names and keeps Unicode highlight offsets exact', () => {
+  const local = analyzeTranscript('İ Hello caller, please review this message.');
+  const result = mergeAiWithLocal({
+    verdict: 'be_careful',
+    detectedPhrases: [{ phrase: 'Hello', category: 'urgency' }, { phrase: 'caller', category: '__proto__' as never }],
+  }, local, 'groq');
+  assert.ok(result.flags.some(f => f.matchedText === 'Hello'));
+  assert.ok(!result.flags.some(f => String(f.category) === '__proto__'));
+  for (const flag of result.flags) assert.equal(flag.matchedText, result.maskedTranscript.slice(flag.startIndex, flag.endIndex));
 });

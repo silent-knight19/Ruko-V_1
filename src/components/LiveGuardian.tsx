@@ -248,8 +248,8 @@ export function LiveGuardian({
       {/* Privacy & two-device speakerphone notice */}
       <div className="rounded-2xl border-2 border-[#D6CFC4] bg-[#F2ECE1] px-4 py-3 text-sm font-semibold text-stone-800">
         {lang === 'hi'
-          ? 'प्रायोगिक स्पीकरफोन मोड — दूसरे पास वाले फोन से स्पीकर पर सबसे अच्छा काम करता है। Ruko कोई ऑडियो सेव नहीं करता।'
-          : 'Experimental speakerphone mode — works best on a nearby second device. Ruko stores no audio. Simulated calls are below.'}
+          ? 'प्रायोगिक स्पीकरफोन मोड — दूसरे पास वाले फोन से स्पीकर पर सबसे अच्छा काम करता है। Ruko कोई ऑडियो सेव नहीं करता। आवाज़ क्लाउड में प्रोसेस हो सकती है; असली OTP/PIN न बोलें।'
+          : 'Experimental speakerphone mode — works best on a nearby second device. Ruko stores no audio; speech may be processed online. Do not speak real OTP/PIN. Simulated calls are below.'}
       </div>
 
       {/* Full-screen style Red Takeover Banner when threshold crossed */}
