@@ -1,13 +1,23 @@
 const ipHits = new Map<string, number[]>();
+const instanceHits = new Map<string, number[]>();
+const cooldowns = new Map<string, number>();
 
-export function checkRateLimit(req: Request, maxPerMin = 30): Response | null {
-  const ip =
-    req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-    req.headers.get('x-real-ip') ||
-    'unknown';
+function tooManyRequests(): Response {
+  return new Response(JSON.stringify({ error: 'Cloud service is temporarily busy; try again or use local mode.' }), {
+    status: 429,
+    headers: { 'Content-Type': 'application/json', 'Retry-After': '60' },
+  });
+}
+
+export function checkRateLimit(req: Request, maxPerMin = 30, scope = 'default'): Response | null {
+  // Vercel supplies the forwarding header. Do not accept arbitrary user IDs as quota keys.
+  const forwarded = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+  const ip = scope + ':' + (/^[0-9a-fA-F:.]{1,64}$/.test(forwarded) ? forwarded : 'unknown');
   const now = Date.now();
   const windowStart = now - 60_000;
   const recent = (ipHits.get(ip) ?? []).filter((t) => t > windowStart);
+  const aggregate = (instanceHits.get(scope) ?? []).filter(t => t > windowStart);
+  if (aggregate.length >= maxPerMin * 4) return tooManyRequests();
 
   if (recent.length >= maxPerMin) {
     return new Response(JSON.stringify({ error: 'Too many requests, please try again shortly.' }), {
@@ -29,7 +39,49 @@ export function checkRateLimit(req: Request, maxPerMin = 30): Response | null {
   }
   recent.push(now);
   ipHits.set(ip, recent);
+  aggregate.push(now);
+  instanceHits.set(scope, aggregate);
   return null;
+}
+
+// Optional shared quota. The default remains instance-local so existing deployments work.
+// With both server-only Upstash credentials configured, each endpoint has an atomic daily cap.
+// A configured limiter that fails is fail-closed for cloud requests; the browser still falls back locally.
+export async function checkSharedQuota(scope: 'analyze' | 'tts' | 'stt'): Promise<Response | null> {
+  const url = process.env.UPSTASH_REDIS_REST_URL?.trim();
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
+  const required = process.env.RUKO_REQUIRE_SHARED_QUOTA === 'true';
+  if (!url && !token && !required) return null;
+  if (!url || !token) return jsonError('Cloud quota protection unavailable', 503);
+  const defaults = { analyze: 300, tts: 500, stt: 150 };
+  const configured = Number(process.env['RUKO_DAILY_' + scope.toUpperCase() + '_LIMIT']);
+  const limit = Number.isSafeInteger(configured) && configured > 0 ? Math.min(configured, 100000) : defaults[scope];
+  const day = new Date().toISOString().slice(0, 10);
+  const script = "local n=tonumber(redis.call('GET',KEYS[1]) or '0'); if n>=tonumber(ARGV[1]) then return 0 end; local v=redis.call('INCR',KEYS[1]); if v==1 then redis.call('EXPIRE',KEYS[1],172800) end; return 1";
+  try {
+    const endpoint = new URL(url);
+    if (endpoint.protocol !== 'https:' || !endpoint.hostname.endsWith('.upstash.io') || endpoint.username || endpoint.password) throw new Error('Invalid quota URL');
+    const response = await fetchWithTimeout(endpoint.origin, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify(['EVAL', script, '1', 'ruko:quota:' + scope + ':' + day, String(limit)]),
+      redirect: 'error',
+    }, 1500);
+    if (!response.ok) throw new Error('Quota backend unavailable');
+    const data = await response.json() as { result?: unknown };
+    if (data.result === 1) return null;
+    if (data.result === 0) return tooManyRequests();
+    throw new Error('Invalid quota result');
+  } catch {
+    return jsonError('Cloud quota protection unavailable', 503);
+  }
+}
+
+export function providerCoolingDown(provider: string): boolean {
+  return (cooldowns.get(provider) ?? 0) > Date.now();
+}
+export function recordProviderFailure(provider: string, status: number): void {
+  if (status === 429 || status >= 500) cooldowns.set(provider, Date.now() + 30000);
 }
 
 export class BodyLimitError extends Error {}
@@ -61,7 +113,8 @@ export function guardApiRequest(req: Request, expectedType: string): Response | 
 
 export async function readLimitedBody(
   message: Request | Response,
-  maxBytes: number
+  maxBytes: number,
+  timeoutMs = 5000
 ): Promise<Uint8Array> {
   const declared = message.headers.get('content-length');
   if (declared && Number(declared) > maxBytes) throw new BodyLimitError('Body too large');
@@ -69,9 +122,16 @@ export async function readLimitedBody(
   const reader = message.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error('Body read timeout'));
+      void reader.cancel().catch(() => {});
+    }, timeoutMs);
+  });
   try {
     while (true) {
-      const { value, done } = await reader.read();
+      const { value, done } = await Promise.race([reader.read(), deadline]);
       if (done) break;
       total += value.byteLength;
       if (total > maxBytes) {
@@ -81,6 +141,7 @@ export async function readLimitedBody(
       chunks.push(value);
     }
   } finally {
+    if (timer !== undefined) clearTimeout(timer);
     reader.releaseLock();
   }
   const bytes = new Uint8Array(total);
@@ -104,10 +165,10 @@ export async function fetchWithTimeout(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const upstream = await fetch(url, { ...init, signal: controller.signal });
+    const upstream = await fetch(url, { ...init, redirect: 'error', signal: controller.signal });
     // Keep the timeout active until the entire upstream body has been consumed.
     // All existing clients buffer the response before use, including TTS.
-    const bytes = await readLimitedBody(upstream, 8 * 1024 * 1024);
+    const bytes = await readLimitedBody(upstream, 8 * 1024 * 1024, timeoutMs);
     const headers = new Headers();
     const type = upstream.headers.get('Content-Type');
     if (type) headers.set('Content-Type', type);

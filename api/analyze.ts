@@ -1,4 +1,4 @@
-import { checkRateLimit, fetchWithTimeout, guardApiRequest, readLimitedJson, BodyLimitError, jsonError, secureApiResponse } from './_guard';
+import { checkRateLimit, fetchWithTimeout, guardApiRequest, readLimitedJson, BodyLimitError, jsonError, secureApiResponse, checkSharedQuota, providerCoolingDown, recordProviderFailure } from './_guard';
 import { analyzeTranscript, maskSensitiveInfo } from '../src/engine/scamEngine';
 
 export const config = {
@@ -74,7 +74,7 @@ async function handle(req: Request): Promise<Response> {
 
   const invalid = guardApiRequest(req, 'application/json');
   if (invalid) return invalid;
-  const limited = checkRateLimit(req, 30);
+  const limited = checkRateLimit(req, 15, 'analyze');
   if (limited) return limited;
 
   let parsed: unknown;
@@ -109,9 +109,11 @@ async function handle(req: Request): Promise<Response> {
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
   const geminiModel = process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
 
+  const quota = await checkSharedQuota('analyze');
+  if (quota) return quota;
   const errors: string[] = [];
 
-  if ((provider === 'auto' || provider === 'groq') && groqKey) {
+  if ((provider === 'auto' || provider === 'groq') && groqKey && !providerCoolingDown('groq-analysis')) {
     try {
       const res = await fetchWithTimeout('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
@@ -122,6 +124,7 @@ async function handle(req: Request): Promise<Response> {
         body: JSON.stringify({
           model: groqModel,
           temperature: 0.1,
+          max_completion_tokens: 2048,
           response_format: { type: 'json_object' },
           messages: [
             { role: 'system', content: SYSTEM_PROMPT },
@@ -129,7 +132,7 @@ async function handle(req: Request): Promise<Response> {
           ],
         }),
       }, 4500);
-      if (!res.ok) throw new Error(`Groq HTTP ${res.status}`);
+      if (!res.ok) { recordProviderFailure('groq-analysis', res.status); throw new Error('Groq failed'); }
       const json = (await res.json()) as {
         choices?: Array<{ message?: { content?: string } }>;
       };
@@ -144,7 +147,7 @@ async function handle(req: Request): Promise<Response> {
     }
   }
 
-  if ((provider === 'auto' || provider === 'gemini') && geminiKey) {
+  if ((provider === 'auto' || provider === 'gemini') && geminiKey && !providerCoolingDown('gemini-analysis')) {
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
         geminiModel
@@ -153,6 +156,7 @@ async function handle(req: Request): Promise<Response> {
       const generationConfig: Record<string, unknown> = {
         temperature: 0.1,
         responseMimeType: 'application/json',
+        maxOutputTokens: 2048,
       };
       if (geminiModel.includes('2.5')) {
         generationConfig.thinkingConfig = { thinkingBudget: 0 };
@@ -167,7 +171,7 @@ async function handle(req: Request): Promise<Response> {
           generationConfig,
         }),
       }, 4500);
-      if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);
+      if (!res.ok) { recordProviderFailure('gemini-analysis', res.status); throw new Error('Gemini failed'); }
       const json = (await res.json()) as {
         candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
       };

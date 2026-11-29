@@ -1,3 +1,5 @@
+import { audioFileExtension, audioHeaderMatches } from '../src/voice/audioFormat';
+import { checkSharedQuota } from '../api/_guard';
 import analyzeHandler from '../api/analyze';
 import ttsHandler from '../api/tts';
 import sttHandler from '../api/stt';
@@ -408,7 +410,7 @@ test('STT proxy preserves WebM multipart upload and Hindi language', async (t) =
       return Response.json({ text: ' नमस्ते ' });
     });
     const form = new FormData();
-    form.append('audio', new Blob([Uint8Array.of(1, 2, 3)], { type: 'audio/webm' }), 'test.webm');
+    form.append('audio', new Blob([Uint8Array.of(0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3)], { type: 'audio/webm' }), 'test.webm');
     form.append('lang', 'hi-IN');
     const response = await sttHandler(new Request('https://ruko.example/api/stt', { method: 'POST', body: form }));
     assert.equal(response.status, 200);
@@ -465,4 +467,35 @@ test('untrusted model score cannot contradict verdict or downgrade local warning
   const ungrounded = mergeAiWithLocal({ verdict: 'very_likely_scam', dangerScore: 99 }, ordinary, 'groq');
   assert.equal(ungrounded.verdict, 'be_careful');
   assert.ok(ungrounded.dangerScore < 65);
+});
+
+test('audio containers must match declared supported MIME type', () => {
+  assert.equal(audioFileExtension('audio/webm;codecs=opus'), 'webm');
+  assert.equal(audioFileExtension('text/html'), null);
+  assert.equal(audioHeaderMatches('webm', Uint8Array.of(0x1a, 0x45, 0xdf, 0xa3)), true);
+  assert.equal(audioHeaderMatches('webm', Uint8Array.of(1, 2, 3)), false);
+});
+test('shared quota fails closed when required but unavailable', async () => {
+  const old = process.env.RUKO_REQUIRE_SHARED_QUOTA;
+  process.env.RUKO_REQUIRE_SHARED_QUOTA = 'true';
+  try { assert.equal((await checkSharedQuota('analyze'))?.status, 503); }
+  finally { if (old === undefined) delete process.env.RUKO_REQUIRE_SHARED_QUOTA; else process.env.RUKO_REQUIRE_SHARED_QUOTA = old; }
+});
+test('configured shared quota uses an atomic command and blocks an exhausted budget', async (t) => {
+  const oldUrl = process.env.UPSTASH_REDIS_REST_URL;
+  const oldToken = process.env.UPSTASH_REDIS_REST_TOKEN;
+  process.env.UPSTASH_REDIS_REST_URL = 'https://test.upstash.io';
+  process.env.UPSTASH_REDIS_REST_TOKEN = 'synthetic-test-token';
+  try {
+    t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      assert.equal(body[0], 'EVAL');
+      assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer synthetic-test-token');
+      return Response.json({ result: 0 });
+    });
+    assert.equal((await checkSharedQuota('analyze'))?.status, 429);
+  } finally {
+    if (oldUrl === undefined) delete process.env.UPSTASH_REDIS_REST_URL; else process.env.UPSTASH_REDIS_REST_URL = oldUrl;
+    if (oldToken === undefined) delete process.env.UPSTASH_REDIS_REST_TOKEN; else process.env.UPSTASH_REDIS_REST_TOKEN = oldToken;
+  }
 });

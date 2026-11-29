@@ -41,3 +41,9 @@ npm run dev
 - Transcript masking is best-effort. Browser/cloud STT may process raw speech before masking. Do not speak or enter real credentials.
 - The per-IP rate limit is in-memory per function instance, not distributed quota enforcement. Public endpoints remain intentionally unauthenticated. Use provider quotas and platform-level protection for larger-scale rollout.
 - CI records production and full dependency advisories separately. A passing build does not mean no vulnerabilities are present.
+
+### Abuse protection and browser headers
+- Per-instance request limits and upstream 429/5xx cooldowns work with no extra infrastructure. Configure Vercel Firewall/WAF for /api/*, and provider usage and billing limits. These controls are not a global DDoS guarantee.
+- Optional shared daily quota: create a Redis REST instance (e.g. Upstash free tier), configure both server-only REST credentials from .env.example and set RUKO_REQUIRE_SHARED_QUOTA=true. Each endpoint has a separate atomic daily cap. Use separate Redis instances or tokens for preview/production if appropriate. If the required limiter is unavailable, cloud requests fail closed and local fallback remains available. Check provider quotas independently; one analysis may attempt two providers.
+- Frontend framing, object, base URL, referrer and permissions policies are enforced. Full CSP starts in report-only mode until browser/WASM/model-download checks pass; promote it only after testing actual device/network behavior.
+- STT checks upload size, declared media format and container signature. Media duration and codec validation are delegated to the transcription provider.

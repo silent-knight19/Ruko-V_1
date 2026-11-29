@@ -1,3 +1,5 @@
+import { audioFileExtension } from './audioFormat';
+import { MAX_TRANSCRIPT_CHARS } from '../engine/riskPolicy';
 export type SttErrorCode = 'unsupported' | 'mic_blocked' | 'no_speech' | 'network' | 'unknown';
 
 export interface SttCallbacks {
@@ -56,7 +58,8 @@ export function isSttSupported(): boolean {
 }
 
 async function transcribeViaWhisper(blob: Blob, lang: string): Promise<string> {
-  const ext = blob.type.includes('mp4') ? 'mp4' : blob.type.includes('ogg') ? 'ogg' : 'webm';
+  const ext = audioFileExtension(blob.type);
+  if (!ext || blob.size > 4 * 1024 * 1024) return '';
   const form = new FormData();
   form.append('audio', blob, `speech.${ext}`);
   form.append('lang', lang);
@@ -68,7 +71,7 @@ async function transcribeViaWhisper(blob: Blob, lang: string): Promise<string> {
     const res = await fetch('/api/stt', { method: 'POST', body: form, signal: proxyCtrl.signal });
     if (res.ok) {
       const data = (await res.json()) as { text?: string };
-      return data.text?.trim() || '';
+      return typeof data.text === 'string' ? data.text.trim().slice(0, MAX_TRANSCRIPT_CHARS) : '';
     }
   } catch {
     // Fall through to local dev key
@@ -97,7 +100,7 @@ async function transcribeViaWhisper(blob: Blob, lang: string): Promise<string> {
     });
     if (!res.ok) return '';
     const data = (await res.json()) as { text?: string };
-    return data.text?.trim() || '';
+    return typeof data.text === 'string' ? data.text.trim().slice(0, MAX_TRANSCRIPT_CHARS) : '';
   } catch {
     return '';
   } finally {

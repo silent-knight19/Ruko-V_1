@@ -1,5 +1,5 @@
 import { maskSensitiveInfo } from '../src/engine/scamEngine';
-import { checkRateLimit, fetchWithTimeout, guardApiRequest, readLimitedJson, BodyLimitError, jsonError, secureApiResponse } from './_guard';
+import { checkRateLimit, fetchWithTimeout, guardApiRequest, readLimitedJson, BodyLimitError, jsonError, secureApiResponse, checkSharedQuota, providerCoolingDown, recordProviderFailure } from './_guard';
 
 export const config = {
   runtime: 'edge',
@@ -15,7 +15,7 @@ async function handle(req: Request): Promise<Response> {
 
   const invalid = guardApiRequest(req, 'application/json');
   if (invalid) return invalid;
-  const limited = checkRateLimit(req, 40);
+  const limited = checkRateLimit(req, 25, 'tts');
   if (limited) return limited;
 
   const apiKey = process.env.DEEPGRAM_API_KEY?.trim();
@@ -59,6 +59,9 @@ async function handle(req: Request): Promise<Response> {
     ? 'https://api.deepgram.com/v2/speak'
     : 'https://api.deepgram.com/v1/speak';
 
+  if (providerCoolingDown('deepgram')) return jsonError('Cloud speech temporarily unavailable', 503);
+  const quota = await checkSharedQuota('tts');
+  if (quota) return quota;
   const dgRes = await fetchWithTimeout(`${base}?model=${encodeURIComponent(model)}`, {
     method: 'POST',
     headers: {
@@ -69,12 +72,15 @@ async function handle(req: Request): Promise<Response> {
   }, 7000);
 
   if (!dgRes.ok) {
+    recordProviderFailure('deepgram', dgRes.status);
     return new Response(JSON.stringify({ error: `Deepgram HTTP ${dgRes.status}` }), {
       status: dgRes.status,
       headers: { 'Content-Type': 'application/json' },
     });
   }
 
+  const mediaType = dgRes.headers.get('Content-Type') || 'audio/mpeg';
+  if (!/^audio\//i.test(mediaType) && mediaType !== 'application/octet-stream') return jsonError('Invalid audio response', 502);
   return new Response(dgRes.body, {
     status: 200,
     headers: {
