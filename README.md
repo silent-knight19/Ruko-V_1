@@ -25,6 +25,11 @@
 
 > **Release status:** This README describes the security-hardened candidate in PR #1. The public production URL runs the previously deployed release until that PR is merged and redeployed. The candidate has passed automated verification and a Vercel preview deployment; live device and provider validation remain release gates.
 
+| 42/42 regression tests | 0 known npm vulnerabilities reported | 27 reachable revisions scanned | Vercel preview successful |
+| :---: | :---: | :---: | :---: |
+
+<sub>Evidence snapshot: 29 Nov 2026, candidate 0bf49cd. Results are scoped to the linked CI run, not a production security certification.</sub>
+
 ---
 
 ## Contents
@@ -418,7 +423,7 @@ The [test suite](tests/ruko.test.ts) covers:
 - Safe drill refusals and contradictory compliance.
 - Local verdict floors, consistent scores, session handoff and untrusted AI instructions.
 - Malformed model responses, provider fallback and evidence validation.
-- API method/context/media validation paths, bounded bodies and upstream timeouts.
+- API cross-site context and media validation, bounded bodies and upstream timeouts.
 - Mocked analysis, transcription and speech proxy contracts.
 - Audio container sanity checks, bundled audio integrity and shared-quota failure behavior.
 
