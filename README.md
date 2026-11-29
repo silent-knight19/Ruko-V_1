@@ -12,7 +12,7 @@ Built for the **Wispr Flow × Scaler — "India Runs on Voice"** Hackathon (**Ev
 ## Architecture (100% Free-Tier Friendly)
 - **Frontend:** React 19, TypeScript, Tailwind CSS v4, Vite (`max-w-6xl` responsive mobile + laptop/wide-screen layout, `48px+` elderly-friendly touch targets, `रुको. बोलो. बचो.` branding).
 - **Secure Serverless Proxy (`/api/*`):** Vercel Edge Functions (`api/analyze.ts`, `api/tts.ts`, `api/stt.ts`) keep all API keys server-side (zero keys in the browser bundle).
-- **AI Waterfall:** Groq Free Tier (`openai/gpt-oss-120b`) → Gemini Free Tier (`gemini-2.5-flash-lite`) → Deterministic Offline Hindi/English Scam Engine.
+- **AI Waterfall:** Groq Free Tier (`openai/gpt-oss-120b`) → Gemini Free Tier (`gemini-3.5-flash-lite`) → Deterministic Offline Hindi/English Scam Engine.
 - **Voice Input (STT):** Browser Web Speech API (`hi-IN`) with automatic `MediaRecorder` + Groq Whisper (`whisper-large-v3-turbo`) fallback for Firefox / mobile WebViews.
 - **Voice Output (TTS):** Deepgram Hindi (`flux-anjali-hi` on `/v2/speak`) & English (`aura-2-thalia-en` on `/v1/speak`) → Kokoro-82M WASM → Web Speech API.
 

@@ -371,7 +371,7 @@ export async function analyzeWithAiBrain(rawText: string): Promise<AnalysisResul
     }
 
     const geminiKey = import.meta.env.VITE_GEMINI_API_KEY?.trim();
-    const geminiModel = import.meta.env.VITE_GEMINI_MODEL?.trim() || 'gemini-2.5-flash-lite';
+    const geminiModel = import.meta.env.VITE_GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
 
     if (tryGemini && geminiKey) {
       try {
