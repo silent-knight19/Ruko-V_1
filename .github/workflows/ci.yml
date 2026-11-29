@@ -23,3 +23,10 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npx tsc --noEmit --target ES2022 --lib ES2022,DOM --module ESNext --moduleResolution bundler --skipLibCheck api/_guard.ts api/analyze.ts api/tts.ts api/stt.ts
+      # Audit production and tooling separately; log advisory details without hiding build results.
+      - name: Production dependency audit
+        continue-on-error: true
+        run: npm audit --omit=dev
+      - name: Full dependency audit
+        continue-on-error: true
+        run: npm audit
