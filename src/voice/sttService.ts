@@ -47,6 +47,10 @@ function hasMediaRecorderStt(): boolean {
   );
 }
 
+export function isContinuousSttSupported(): boolean {
+  return getSpeechRecognitionCtor() !== null;
+}
+
 export function isSttSupported(): boolean {
   return getSpeechRecognitionCtor() !== null || hasMediaRecorderStt();
 }
@@ -72,7 +76,8 @@ async function transcribeViaWhisper(blob: Blob, lang: string): Promise<string> {
     window.clearTimeout(proxyTimer);
   }
 
-  // 2. Local dev fallback if VITE_GROQ_API_KEY is set
+  // 2. Local dev fallback only (never expose client keys in production builds)
+  if (!import.meta.env.DEV) return '';
   const groqKey = import.meta.env.VITE_GROQ_API_KEY?.trim();
   if (!groqKey) return '';
 

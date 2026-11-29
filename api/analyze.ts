@@ -45,7 +45,7 @@ export default async function handler(req: Request): Promise<Response> {
     return new Response(JSON.stringify({ error: 'Invalid JSON body' }), { status: 400 });
   }
 
-  const maskedText = body.maskedText?.trim();
+  const maskedText = typeof body.maskedText === 'string' ? body.maskedText.trim() : '';
   if (!maskedText) {
     return new Response(JSON.stringify({ error: 'maskedText is required' }), { status: 400 });
   }
@@ -56,7 +56,10 @@ export default async function handler(req: Request): Promise<Response> {
     });
   }
 
-  const provider = body.provider || 'auto';
+  const provider =
+    body.provider === 'groq' || body.provider === 'gemini' || body.provider === 'auto'
+      ? body.provider
+      : 'auto';
   const groqKey = process.env.GROQ_API_KEY?.trim();
   const groqModel = process.env.GROQ_MODEL?.trim() || 'openai/gpt-oss-120b';
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
@@ -81,7 +84,7 @@ export default async function handler(req: Request): Promise<Response> {
             { role: 'user', content: `Transcript: ${maskedText}` },
           ],
         }),
-      }, 6500);
+      }, 4500);
       if (!res.ok) throw new Error(`Groq HTTP ${res.status}`);
       const json = (await res.json()) as {
         choices?: Array<{ message?: { content?: string } }>;
@@ -119,7 +122,7 @@ export default async function handler(req: Request): Promise<Response> {
           contents: [{ role: 'user', parts: [{ text: `Transcript: ${maskedText}` }] }],
           generationConfig,
         }),
-      }, 7500);
+      }, 4500);
       if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);
       const json = (await res.json()) as {
         candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;

@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import {
+  CheckSquare,
   FileWarning,
   KeyRound,
   Radar,
   ShieldAlert,
+  Square,
   TrendingUp,
   Volume2,
 } from 'lucide-react';
@@ -77,20 +79,21 @@ export function NoticeAndSafeWord({
             },
           ].map((item) => (
             <button
+              type="button"
               key={item.key}
+              aria-pressed={checks[item.key]}
               onClick={() => setChecks((c) => ({ ...c, [item.key]: !c[item.key] }))}
-              className={`flex w-full items-center gap-3 rounded-2xl border-2 p-3.5 text-left text-sm font-bold transition ${
+              className={`flex min-h-[52px] w-full items-center gap-3 rounded-2xl border-2 p-3.5 text-left text-sm font-bold transition ${
                 checks[item.key]
                   ? 'border-red-700 bg-red-50 text-red-900'
                   : 'border-stone-200 bg-stone-50 text-stone-800'
               }`}
             >
-              <input
-                type="checkbox"
-                checked={checks[item.key]}
-                readOnly
-                className="h-5 w-5 accent-red-700"
-              />
+              {checks[item.key] ? (
+                <CheckSquare className="h-5 w-5 shrink-0 text-red-700" aria-hidden="true" />
+              ) : (
+                <Square className="h-5 w-5 shrink-0 text-stone-500" aria-hidden="true" />
+              )}
               <span>{lang === 'hi' ? item.hi : item.en}</span>
             </button>
           ))}
@@ -111,8 +114,8 @@ export function NoticeAndSafeWord({
                 onClick={() =>
                   speakText(
                     lang === 'hi'
-                      ? 'यह नकली नोटिस है। भारत में कोई भी पुलिस या CBI WhatsApp पर गिरफ्तारी वारंट नहीं भेजती।'
-                      : 'This is a fake notice. No Indian police or CBI sends arrest warrants on WhatsApp.',
+                      ? 'खतरे के मजबूत संकेत मिले हैं। भारत में कोई भी पुलिस या CBI WhatsApp पर गिरफ्तारी वारंट नहीं भेजती — आधिकारिक नंबर से खुद जांचें।'
+                      : 'Strong scam signs detected. Indian police or CBI never send arrest warrants on WhatsApp — verify independently via official channels.',
                     lang
                   )
                 }

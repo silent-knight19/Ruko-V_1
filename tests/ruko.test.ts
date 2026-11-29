@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { analyzeTranscript, maskSensitiveInfo } from '../src/engine/scamEngine';
 import { mergeAiWithLocal } from '../src/engine/aiBrain';
 import { normalizeTtsText } from '../src/voice/ttsService';
+import { evaluateDrillReply } from '../src/components/ScamDrill';
 
 test('detects Hindi digital arrest scam as very_likely_scam with exact flag offsets', () => {
   const input =
@@ -49,16 +50,30 @@ test('preserves exact highlight offsets even when negated phrase appears earlier
   }
 });
 
-test('masks Aadhaar, card, phone, and OTP both before and after keywords (including Devanagari)', () => {
+test('masks Aadhaar, card, grouped phone, CVV, spaced OTP, and Devanagari OTP', () => {
   const { maskedText, hadSensitiveData } = maskSensitiveInfo(
-    'मेरा आधार 1234 5678 9012 है, मोबाइल 9876543210 और 654321 is my OTP, PIN 4321 and १२३४ ५६७८ ९०१२'
+    'मेरा आधार 1234 5678 9012 है, My number is 98765 43210, CVV 123, OTP is 1 2 3 4 5 6, OTP १२३४५६ and 654321 is my OTP'
   );
   assert.equal(hadSensitiveData, true);
   assert.ok(!maskedText.includes('1234 5678 9012'));
-  assert.ok(!maskedText.includes('9876543210'));
+  assert.ok(!maskedText.includes('98765 43210'));
+  assert.ok(!maskedText.includes('123'));
+  assert.ok(!maskedText.includes('1 2 3 4 5 6'));
+  assert.ok(!maskedText.includes('१२३४५६'));
   assert.ok(!maskedText.includes('654321'));
-  assert.ok(!maskedText.includes('4321'));
-  assert.ok(!maskedText.includes('१२३४ ५६७८ ९०१२'));
+});
+
+test('handles "Your SBI OTP is 123456. Do not share it with anyone." without red false positive', () => {
+  const res = analyzeTranscript('Your SBI OTP is 123456. Do not share it with anyone.');
+  assert.notEqual(res.verdict, 'very_likely_scam');
+  assert.ok(!res.maskedTranscript.includes('123456'));
+});
+
+test('ScamDrill voice grading accurately separates refusal from compliance', () => {
+  assert.equal(evaluateDrillReply('No problem, I will transfer the money now.').passed, false);
+  assert.equal(evaluateDrillReply('I will not pay.').passed, true);
+  assert.equal(evaluateDrillReply('I will not share my OTP.').passed, true);
+  assert.equal(evaluateDrillReply('नहीं, मैं पैसे नहीं भेज रहा हूँ।').passed, true);
 });
 
 test('hard-stop guard: Cloud AI cannot downgrade a local very_likely_scam verdict', () => {

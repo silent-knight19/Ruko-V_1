@@ -30,7 +30,7 @@ export default async function handler(req: Request): Promise<Response> {
     return new Response(JSON.stringify({ error: 'Invalid JSON body' }), { status: 400 });
   }
 
-  const text = body.text?.trim();
+  const text = typeof body.text === 'string' ? body.text.trim() : '';
   if (!text) {
     return new Response(JSON.stringify({ error: 'text is required' }), { status: 400 });
   }

@@ -230,6 +230,7 @@ async function speakWithDeepgram(text: string, lang: Language, seq: number): Pro
     return true;
   }
   if (seq !== speechSeqId) return true;
+  if (!import.meta.env.DEV) return false;
 
   const apiKey = import.meta.env.VITE_DEEPGRAM_API_KEY?.trim();
   if (!apiKey) return false;

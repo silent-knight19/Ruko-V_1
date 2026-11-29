@@ -92,9 +92,9 @@ const CATEGORY_RULES: CategoryRule[] = [
   },
 ];
 
-// Negation / safety-advice phrases (e.g. "किसी OTP की जरूरत नहीं", "never share OTP")
+// Negation / safety-advice phrases (e.g. "किसी OTP की जरूरत नहीं", "never share your OTP", "do not share it")
 const NEGATED_OTP_PATTERN =
-  /(?:never(?:\s+to)?|do not|don'?t|not to|no need to)\s+(?:share|give|send|tell|enter|ask(?:s|ing)?\s+for)\s+(?:any\s+)?(?:otp|pin|cvv|password|upi\s*pin)|(?:otp|pin|पैसे|ओटीपी|पिन)\s*(?:की जरूरत नहीं|नहीं चाहिए|न दें|मत बताएं|नहीं मांगता|not required|no need)/gi;
+  /(?:never(?:\s+to)?|do not|don'?t|not to|no need to)\s+(?:share|give|send|tell|enter|ask(?:s|ing)?\s+for)\s+(?:any\s+|your\s+)?(?:otp|pin|cvv|password|upi\s*pin|it)(?:\s+with\s+anyone)?|(?:otp|pin|पैसे|ओटीपी|पिन)\s*(?:की जरूरत नहीं|नहीं चाहिए|न दें|मत बताएं|नहीं मांगता|not required|no need)/gi;
 
 export function maskSensitiveInfo(text: string): {
   maskedText: string;
@@ -104,26 +104,44 @@ export function maskSensitiveInfo(text: string): {
   let masked = text;
 
   // Mask 16-digit card numbers (ASCII or Devanagari digits)
-  masked = masked.replace(/(?<!\d)([0-9०-९]{4}[\s-]?[0-9०-९]{4}[\s-]?[0-9०-९]{4}[\s-]?[0-9०-९]{4})(?!\d)/g, () => {
+  masked = masked.replace(/(?<![0-9०-९])([0-9०-९]{4}[\s-]?[0-9०-९]{4}[\s-]?[0-9०-९]{4}[\s-]?[0-9०-९]{4})(?![0-9०-९])/g, () => {
     hadSensitiveData = true;
     return '[CARD-MASKED]';
   });
 
   // Mask 12-digit Aadhaar-like numbers (ASCII or Devanagari digits)
-  masked = masked.replace(/(?<!\d)([0-9०-९]{4}[\s-]?[0-9०-९]{4}[\s-]?[0-9०-९]{4})(?!\d)/g, () => {
+  masked = masked.replace(/(?<![0-9०-९])([0-9०-९]{4}[\s-]?[0-9०-९]{4}[\s-]?[0-9०-९]{4})(?![0-9०-९])/g, () => {
     hadSensitiveData = true;
     return '[XXXX-XXXX-XXXX]';
   });
 
-  // Mask 10-digit Indian mobile numbers (starting 6-9 / ६-९)
-  masked = masked.replace(/(?<!\d)([6-9६-९][0-9०-९]{9})(?!\d)/g, () => {
+  // Mask 10-digit Indian mobile numbers (continuous or 5+5 grouped, ASCII or Devanagari)
+  masked = masked.replace(/(?<![0-9०-९])([6-9६-९][0-9०-९]{4}[\s-]?[0-9०-९]{5})(?![0-9०-९])/g, () => {
     hadSensitiveData = true;
     return '[PHONE-MASKED]';
   });
 
-  // Mask 4-6 digit numbers after OTP / PIN / CVV keywords
+  // Mask 3-4 digit CVV near CVV keyword
   masked = masked.replace(
-    /((?:otp|pin|cvv|ओटीपी|पिन|code|कोड)\D{0,15})([0-9०-९]{4,6})(?!\d)/gi,
+    /((?:cvv|सीवीवी)[^0-9०-९]{0,15})([0-9०-९]{3,4})(?![0-9०-९])/gi,
+    (_m, prefix: string) => {
+      hadSensitiveData = true;
+      return `${prefix}[XXX]`;
+    }
+  );
+
+  // Mask spaced-out 4-6 digit OTP/PIN (e.g. "OTP is 1 2 3 4 5 6")
+  masked = masked.replace(
+    /((?:otp|pin|ओटीपी|पिन|code|कोड)[^0-9०-९]{0,15})((?:[0-9०-९]\s+){3,5}[0-9०-९])(?![0-9०-९])/gi,
+    (_m, prefix: string) => {
+      hadSensitiveData = true;
+      return `${prefix}[XXXX]`;
+    }
+  );
+
+  // Mask 4-6 digit numbers after OTP / PIN / code keywords (avoiding \D eating Devanagari digits)
+  masked = masked.replace(
+    /((?:otp|pin|ओटीपी|पिन|code|कोड)[^0-9०-९]{0,15})([0-9०-९]{4,6})(?![0-9०-९])/gi,
     (_m, prefix: string) => {
       hadSensitiveData = true;
       return `${prefix}[XXXX]`;
@@ -132,7 +150,7 @@ export function maskSensitiveInfo(text: string): {
 
   // Mask 4-6 digit numbers before OTP / PIN / CVV keywords (e.g. "123456 is my OTP")
   masked = masked.replace(
-    /(?<!\d)([0-9०-९]{4,6})(\D{0,15}(?:otp|pin|cvv|ओटीपी|पिन|code|कोड))/gi,
+    /(?<![0-9०-९])([0-9०-९]{4,6})([^0-9०-९]{0,15}(?:otp|pin|cvv|ओटीपी|पिन|code|कोड))/gi,
     (_m, _digits: string, suffix: string) => {
       hadSensitiveData = true;
       return `[XXXX]${suffix}`;
@@ -241,17 +259,27 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
 
   const categoriesPresent = Array.from(new Set(flags.map((f) => f.category)));
 
+  // If a genuine security warning ("do not share it with anyone") is present without
+  // any fear/isolation/payment/remote_access pressure, don't flag informational OTP SMS as red.
+  const isInformationalOtpWarning =
+    negatedSpans.length > 0 &&
+    !categoriesPresent.includes('fear') &&
+    !categoriesPresent.includes('isolation') &&
+    !categoriesPresent.includes('payment') &&
+    !categoriesPresent.includes('remote_access');
+
   let dangerScore = 0;
   for (const cat of categoriesPresent) {
+    if (isInformationalOtpWarning && cat === 'sensitive_data') continue;
     const rule = CATEGORY_RULES.find((r) => r.category === cat);
     if (rule) dangerScore += rule.weight;
   }
-  if (hadSensitiveData) dangerScore += 20;
+  if (hadSensitiveData && !isInformationalOtpWarning) dangerScore += 20;
   dangerScore = Math.min(100, dangerScore);
 
   const hasCriticalAsk =
     categoriesPresent.includes('payment') ||
-    categoriesPresent.includes('sensitive_data') ||
+    (categoriesPresent.includes('sensitive_data') && !isInformationalOtpWarning) ||
     categoriesPresent.includes('remote_access');
 
   const hasPressure =
@@ -262,7 +290,7 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
   let verdict: VerdictLevel = 'no_clear_signs';
   if ((hasCriticalAsk && hasPressure) || categoriesPresent.length >= 3 || dangerScore >= 65) {
     verdict = 'very_likely_scam';
-  } else if (categoriesPresent.length >= 1 || dangerScore >= 20) {
+  } else if (!isInformationalOtpWarning && (categoriesPresent.length >= 1 || dangerScore >= 20)) {
     verdict = 'be_careful';
   }
 

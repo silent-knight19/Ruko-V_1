@@ -34,8 +34,8 @@ export default async function handler(req: Request): Promise<Response> {
   if (!audio || !(audio instanceof Blob)) {
     return new Response(JSON.stringify({ error: 'audio blob is required' }), { status: 400 });
   }
-  if (audio.size > 5 * 1024 * 1024) {
-    return new Response(JSON.stringify({ error: 'audio exceeds 5MB limit' }), {
+  if (audio.size > 4 * 1024 * 1024) {
+    return new Response(JSON.stringify({ error: 'audio exceeds 4MB limit' }), {
       status: 413,
       headers: { 'Content-Type': 'application/json' },
     });

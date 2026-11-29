@@ -12,7 +12,7 @@ import { DEFAULT_SAY_THIS_LINES, DEMO_SCENARIOS, PLAYBOOKS, SCRIPT_STAGES } from
 import { analyzeWithAiBrain } from '../engine/aiBrain';
 import { analyzeTranscript } from '../engine/scamEngine';
 import type { AnalysisResult, DemoScenario, Gender, Language } from '../types';
-import { VoiceListener, isSttSupported } from '../voice/sttService';
+import { VoiceListener, isContinuousSttSupported } from '../voice/sttService';
 import { speakText, stopSpeaking, triggerEmergencyAlert } from '../voice/ttsService';
 
 interface LiveGuardianProps {
@@ -111,11 +111,11 @@ export function LiveGuardian({
   }, []);
 
   const startMicLive = () => {
-    if (!isSttSupported()) {
+    if (!isContinuousSttSupported()) {
       setErrorMsg(
         lang === 'hi'
-          ? 'इस ब्राउज़र में लाइव माइक समर्थित नहीं है। नीचे "सिमुलेट कॉल" आज़माएं।'
-          : 'Live mic is not supported in this browser. Try "Simulate Live Call" below.'
+          ? 'इस ब्राउज़र में लाइव लगातार माइक समर्थित नहीं है। कृपया Chrome/Safari आज़माएं या नीचे "सिमुलेट कॉल" चलाएं।'
+          : 'Continuous live mic is not supported in this browser. Use Chrome/Safari or run "Simulate Live Call" below.'
       );
       return;
     }
@@ -206,7 +206,7 @@ export function LiveGuardian({
 
       {/* Full-screen style Red Takeover Banner when threshold crossed */}
       {isRedAlert && (
-        <div className="animate-verdict-reveal animate-emergency-flash rounded-3xl border-4 border-red-950 p-6 text-white shadow-2xl">
+        <div className="animate-verdict-reveal animate-emergency-flash rounded-3xl border-4 border-red-950 bg-red-800 p-6 text-white shadow-2xl">
           <div className="flex items-center gap-3">
             <ShieldAlert className="h-12 w-12 shrink-0" />
             <div>

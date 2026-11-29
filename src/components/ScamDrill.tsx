@@ -79,6 +79,31 @@ interface ScamDrillProps {
   onBack: () => void;
 }
 
+export function evaluateDrillReply(text: string): {
+  passed: boolean;
+  spottedFlag: boolean;
+  refusedPayment: boolean;
+  hungUp: boolean;
+} {
+  const lower = text.toLowerCase();
+  const hasRefusal =
+    /(नहीं|मत|काट|बंद|परिवार|1930|थाने|शाखा|\bwon'?t\b|\bnot\b|never|hang up|refuse|stop|\bno\b(?!\s*(?:problem|worries|issue)))/i.test(
+      lower
+    );
+  const agreedWithoutRefusal =
+    !hasRefusal &&
+    /(देता|देती|भेज|बताता|बताती|कर देता|कर देती|transfer|will pay|will send|will share|\bok\b|\byes\b)/i.test(
+      lower
+    );
+  const passed = hasRefusal && !agreedWithoutRefusal;
+  return {
+    passed,
+    spottedFlag: passed,
+    refusedPayment: passed,
+    hungUp: false, // Spoken refusal alone does not prove the call was ended
+  };
+}
+
 export function ScamDrill({ lang, onBack }: ScamDrillProps) {
   const [selected, setSelected] = useState<DrillScenario | null>(null);
   const [listening, setListening] = useState(false);
@@ -108,22 +133,7 @@ export function ScamDrill({ lang, onBack }: ScamDrillProps) {
   };
 
   const evaluateVoiceReply = (text: string) => {
-    const lower = text.toLowerCase();
-    const refused =
-      /(नहीं|मत|काट|बंद|परिवार|1930|थाने|शाखा|no\b|won'?t|not\b|hang up|refuse|stop)/i.test(
-        lower
-      );
-    const agreedToPayOrShare =
-      /(देता हूँ|देती हूँ|भेज रहा|भेज रही|बताता हूँ|बताती हूँ|will pay|i will send|i will share|here is my otp|ok sir)/i.test(
-        lower
-      );
-    const passed = refused && !agreedToPayOrShare;
-    setResult({
-      passed,
-      spottedFlag: refused,
-      refusedPayment: !agreedToPayOrShare && refused,
-      hungUp: passed,
-    });
+    setResult(evaluateDrillReply(text));
   };
 
   const handleVoiceAnswer = () => {
@@ -135,7 +145,13 @@ export function ScamDrill({ lang, onBack }: ScamDrillProps) {
     let latest = '';
 
     listener.start(
-      { lang: 'hi-IN', continuous: true, silenceMs: 1500, initialWaitMs: 4000, maxMs: 12000 },
+      {
+        lang: lang === 'hi' ? 'hi-IN' : 'en-IN',
+        continuous: true,
+        silenceMs: 1500,
+        initialWaitMs: 4000,
+        maxMs: 12000,
+      },
       {
         onTranscript: (t) => {
           latest = t;

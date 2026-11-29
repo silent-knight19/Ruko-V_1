@@ -16,6 +16,9 @@ export function checkRateLimit(req: Request, maxPerMin = 30): Response | null {
     });
   }
 
+  if (ipHits.size > 1000) {
+    ipHits.clear();
+  }
   recent.push(now);
   ipHits.set(ip, recent);
   return null;

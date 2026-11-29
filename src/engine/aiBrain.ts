@@ -245,7 +245,7 @@ async function callServerProxy(
   provider: AiProvider
 ): Promise<{ source: 'groq' | 'gemini'; data: AiJsonResponse } | null> {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 8000);
+  const timer = window.setTimeout(() => controller.abort(), 10000);
 
   try {
     const res = await fetch('/api/analyze', {
@@ -393,41 +393,43 @@ export async function analyzeWithAiBrain(rawText: string): Promise<AnalysisResul
       return mergeAiWithLocal(proxyRes.data, localBaseline, proxyRes.source);
     }
 
-    // 2. Local dev fallback using VITE_* keys if /api/analyze is unavailable
-    const groqKey = import.meta.env.VITE_GROQ_API_KEY?.trim();
-    const groqModel = import.meta.env.VITE_GROQ_MODEL?.trim() || 'openai/gpt-oss-120b';
+    // 2. Local dev fallback only (never run direct client-key calls in production builds)
+    if (import.meta.env.DEV) {
+      const groqKey = import.meta.env.VITE_GROQ_API_KEY?.trim();
+      const groqModel = import.meta.env.VITE_GROQ_MODEL?.trim() || 'openai/gpt-oss-120b';
 
-    if (tryGroq && groqKey) {
-      try {
-        const groqJson = await callGroq(localBaseline.maskedTranscript, groqKey, groqModel);
-        currentStatus.lastUsedEngine = 'groq';
-        currentStatus.lastLatencyMs = Math.round(performance.now() - startedAt);
-        return mergeAiWithLocal(groqJson, localBaseline, 'groq');
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Groq failed';
-        errors.push(msg);
-        console.warn('Groq failed, checking fallback:', err);
+      if (tryGroq && groqKey) {
+        try {
+          const groqJson = await callGroq(localBaseline.maskedTranscript, groqKey, groqModel);
+          currentStatus.lastUsedEngine = 'groq';
+          currentStatus.lastLatencyMs = Math.round(performance.now() - startedAt);
+          return mergeAiWithLocal(groqJson, localBaseline, 'groq');
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Groq failed';
+          errors.push(msg);
+          console.warn('Groq failed, checking fallback:', err);
+        }
+      } else if (currentStatus.provider === 'groq' && !groqKey) {
+        errors.push('Groq key not set');
       }
-    } else if (currentStatus.provider === 'groq' && !groqKey) {
-      errors.push('Groq key not set');
-    }
 
-    const geminiKey = import.meta.env.VITE_GEMINI_API_KEY?.trim();
-    const geminiModel = import.meta.env.VITE_GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
+      const geminiKey = import.meta.env.VITE_GEMINI_API_KEY?.trim();
+      const geminiModel = import.meta.env.VITE_GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
 
-    if (tryGemini && geminiKey) {
-      try {
-        const geminiJson = await callGemini(localBaseline.maskedTranscript, geminiKey, geminiModel);
-        currentStatus.lastUsedEngine = 'gemini';
-        currentStatus.lastLatencyMs = Math.round(performance.now() - startedAt);
-        return mergeAiWithLocal(geminiJson, localBaseline, 'gemini');
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Gemini failed';
-        errors.push(msg);
-        console.warn('Gemini failed, using local deterministic engine:', err);
+      if (tryGemini && geminiKey) {
+        try {
+          const geminiJson = await callGemini(localBaseline.maskedTranscript, geminiKey, geminiModel);
+          currentStatus.lastUsedEngine = 'gemini';
+          currentStatus.lastLatencyMs = Math.round(performance.now() - startedAt);
+          return mergeAiWithLocal(geminiJson, localBaseline, 'gemini');
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Gemini failed';
+          errors.push(msg);
+          console.warn('Gemini failed, using local deterministic engine:', err);
+        }
+      } else if (currentStatus.provider === 'gemini' && !geminiKey) {
+        errors.push('Gemini key not set');
       }
-    } else if (currentStatus.provider === 'gemini' && !geminiKey) {
-      errors.push('Gemini key not set');
     }
 
     currentStatus.lastUsedEngine = 'local';

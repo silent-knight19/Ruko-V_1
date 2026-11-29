@@ -85,6 +85,7 @@ export function App() {
   const [scamsBlockedCount, setScamsBlockedCount] = useState(0);
 
   const listenerRef = useRef<VoiceListener | null>(null);
+  const analysisSessionRef = useRef(0);
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -107,6 +108,8 @@ export function App() {
   };
 
   const handleClearAll = () => {
+    analysisSessionRef.current += 1;
+    setIsAnalyzing(false);
     listenerRef.current?.abort();
     stopSpeaking();
     setTranscript('');
@@ -120,6 +123,8 @@ export function App() {
   };
 
   const goHome = (tab: MainTab = 'check') => {
+    analysisSessionRef.current += 1;
+    setIsAnalyzing(false);
     listenerRef.current?.abort();
     stopSpeaking();
     setActiveTab(tab);
@@ -127,6 +132,8 @@ export function App() {
   };
 
   const startQuickCheck = () => {
+    analysisSessionRef.current += 1;
+    setIsAnalyzing(false);
     stopSpeaking();
     setSttError(null);
 
@@ -178,13 +185,18 @@ export function App() {
             );
             setScreen('confirm');
           } else if (words >= 2) {
-            // Always confirm what was heard before running verdict analysis
+            // Always confirm what was heard before running verdict analysis; never send raw PII to TTS
             setRetryCount(0);
             setScreen('confirm');
+            const { maskedText: safeSpoken, hadSensitiveData: hasPii } = maskSensitiveInfo(cleaned);
             void speakText(
-              lang === 'hi'
-                ? `मैंने सुना: ${cleaned}। क्या यह सही है?`
-                : `I heard: ${cleaned}. Is this right?`,
+              hasPii
+                ? lang === 'hi'
+                  ? 'मैंने आपकी बात सुन ली है। सुरक्षा के लिए निजी नंबर छुपा दिए गए हैं। क्या जानकारी सही है?'
+                  : 'I heard what you said. Private numbers were masked for your safety. Is this right?'
+                : lang === 'hi'
+                ? `मैंने सुना: ${safeSpoken}। क्या यह सही है?`
+                : `I heard: ${safeSpoken}. Is this right?`,
               lang
             );
           } else {
@@ -222,9 +234,11 @@ export function App() {
   };
 
   const runAnalysis = async (inputText: string) => {
+    const mySession = ++analysisSessionRef.current;
     setIsAnalyzing(true);
     try {
       const result = await analyzeWithAiBrain(inputText);
+      if (analysisSessionRef.current !== mySession) return;
       setAnalysis(result);
       setChecksCount((c) => c + 1);
       if (result.verdict !== 'no_clear_signs') {
@@ -256,7 +270,9 @@ export function App() {
 
       void speakText(spokenVerdict, lang);
     } finally {
-      setIsAnalyzing(false);
+      if (analysisSessionRef.current === mySession) {
+        setIsAnalyzing(false);
+      }
     }
   };
 
@@ -726,8 +742,9 @@ export function App() {
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <button
+                type="button"
                 onClick={() => runAnalysis(transcript)}
-                disabled={!transcript.trim()}
+                disabled={!transcript.trim() || isAnalyzing}
                 className="flex min-h-[58px] items-center justify-center gap-2 rounded-2xl bg-red-700 px-6 py-4 text-lg font-extrabold text-white hover:bg-red-600 disabled:opacity-40"
               >
                 <Check className="h-6 w-6" />
