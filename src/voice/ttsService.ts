@@ -124,9 +124,11 @@ function playAudioBlob(blob: Blob, seq: number): Promise<void> {
     const el = new Audio(url);
     activeAudio = el;
     let settled = false;
+    let playbackTimer: number | undefined;
     const cleanup = (isCancel = false) => {
       if (settled) return;
       settled = true;
+      if (playbackTimer !== undefined) window.clearTimeout(playbackTimer);
       URL.revokeObjectURL(url);
       if (activeAudio === el) activeAudio = null;
       if (activeCleanup === cancelCleanup) activeCleanup = null;
@@ -134,6 +136,7 @@ function playAudioBlob(blob: Blob, seq: number): Promise<void> {
     };
     const cancelCleanup = () => cleanup(true);
     activeCleanup = cancelCleanup;
+    playbackTimer = window.setTimeout(() => { el.pause(); cleanup(true); if (seq === speechSeqId) { currentStatus.isSpeaking = false; notify(); } }, 90000);
 
     el.onended = () => {
       cleanup();
@@ -336,22 +339,27 @@ function speakWithWebSpeech(text: string, lang: Language, seq: number): Promise<
     currentStatus.lastUsedEngine = 'webspeech';
     notify();
 
-    utterance.onend = () => {
+    let settled = false;
+    let timer: number | undefined;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+      if (activeCleanup === finish) activeCleanup = null;
       if (seq === speechSeqId) {
         currentStatus.isSpeaking = false;
         notify();
       }
       resolve();
     };
-    utterance.onerror = () => {
-      if (seq === speechSeqId) {
-        currentStatus.isSpeaking = false;
-        notify();
-      }
-      resolve();
-    };
-
-    window.speechSynthesis.speak(utterance);
+    activeCleanup = finish;
+    utterance.onend = finish;
+    utterance.onerror = finish;
+    timer = window.setTimeout(() => {
+      if (seq === speechSeqId) window.speechSynthesis.cancel();
+      finish();
+    }, 90000);
+    try { window.speechSynthesis.speak(utterance); } catch { finish(); }
   });
 }
 

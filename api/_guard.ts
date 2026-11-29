@@ -56,15 +56,18 @@ export async function checkSharedQuota(scope: 'analyze' | 'tts' | 'stt'): Promis
   const defaults = { analyze: 300, tts: 500, stt: 150 };
   const configured = Number(process.env['RUKO_DAILY_' + scope.toUpperCase() + '_LIMIT']);
   const limit = Number.isSafeInteger(configured) && configured > 0 ? Math.min(configured, 100000) : defaults[scope];
-  const day = new Date().toISOString().slice(0, 10);
-  const script = "local n=tonumber(redis.call('GET',KEYS[1]) or '0'); if n>=tonumber(ARGV[1]) then return 0 end; local v=redis.call('INCR',KEYS[1]); if v==1 then redis.call('EXPIRE',KEYS[1],172800) end; return 1";
+  const now = new Date().toISOString();
+  const day = now.slice(0, 10);
+  const minute = now.slice(0, 16);
+  const minuteLimit = { analyze: 25, tts: 40, stt: 10 }[scope];
+  const script = "local d=tonumber(redis.call('GET',KEYS[1]) or '0'); local m=tonumber(redis.call('GET',KEYS[2]) or '0'); if d>=tonumber(ARGV[1]) or m>=tonumber(ARGV[2]) then return 0 end; local a=redis.call('INCR',KEYS[1]); local b=redis.call('INCR',KEYS[2]); if a==1 then redis.call('EXPIRE',KEYS[1],172800) end; if b==1 then redis.call('EXPIRE',KEYS[2],120) end; return 1";
   try {
     const endpoint = new URL(url);
     if (endpoint.protocol !== 'https:' || !endpoint.hostname.endsWith('.upstash.io') || endpoint.username || endpoint.password) throw new Error('Invalid quota URL');
     const response = await fetchWithTimeout(endpoint.origin, {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-      body: JSON.stringify(['EVAL', script, '1', 'ruko:quota:' + scope + ':' + day, String(limit)]),
+      body: JSON.stringify(['EVAL', script, '2', 'ruko:{quota:' + scope + '}:day:' + day, 'ruko:{quota:' + scope + '}:minute:' + minute, String(limit), String(minuteLimit)]),
       redirect: 'error',
     }, 1500);
     if (!response.ok) throw new Error('Quota backend unavailable');

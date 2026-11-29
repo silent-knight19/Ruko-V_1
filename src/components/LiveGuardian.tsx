@@ -36,6 +36,7 @@ export function LiveGuardian({
   const confirmedRef = useRef('');
   const demoRef = useRef(false);
   const liveEpochRef = useRef(0);
+  const [sessionEpoch, setSessionEpoch] = useState(0);
   const cloudAbortRef = useRef<AbortController | null>(null);
   const lastCloudWindowRef = useRef('');
   const [aiState, setAiState] = useState<{ result: AnalysisResult; windowKey: string } | null>(null);
@@ -108,7 +109,7 @@ export function LiveGuardian({
       if (aiDebounceRef.current !== null) window.clearInterval(aiDebounceRef.current);
       aiDebounceRef.current = null;
     };
-  }, [mode]);
+  }, [mode, sessionEpoch]);
 
   const invalidateCloud = () => {
     aiRequestIdRef.current += 1;
@@ -124,14 +125,14 @@ export function LiveGuardian({
     if (confirmedCritical && !alertFired && mode !== 'idle') {
       setAlertFired(true);
       const epoch = liveEpochRef.current;
-      suppressMicUntilRef.current = Infinity;
+      suppressMicUntilRef.current = Date.now() + 2500;
       triggerEmergencyAlert();
       void speakEmergency(
         lang === 'hi'
           ? 'रुको! यह बहुत ज़्यादा धोखा लग रहा है, कॉल काटिए।'
           : 'Stop! This looks like a scam. Hang up now.',
         lang
-      ).finally(() => { if (liveEpochRef.current === epoch) suppressMicUntilRef.current = Date.now() + 800; });
+      ).catch(() => {}).finally(() => { if (liveEpochRef.current === epoch) suppressMicUntilRef.current = Date.now() + 800; });
     }
   }, [confirmedCritical, alertFired, mode, lang]);
 
@@ -161,6 +162,7 @@ export function LiveGuardian({
     if (simTimerRef.current) window.clearTimeout(simTimerRef.current);
     invalidateCloud();
     liveEpochRef.current += 1;
+    setSessionEpoch(liveEpochRef.current);
     stopSpeaking();
     lastCloudWindowRef.current = '';
     confirmedRef.current = '';
@@ -220,6 +222,7 @@ export function LiveGuardian({
     if (simTimerRef.current) window.clearTimeout(simTimerRef.current);
     invalidateCloud();
     liveEpochRef.current += 1;
+    setSessionEpoch(liveEpochRef.current);
     stopSpeaking();
     lastCloudWindowRef.current = '';
     confirmedRef.current = '';
@@ -285,7 +288,7 @@ export function LiveGuardian({
             <ShieldAlert className="h-12 w-12 shrink-0" />
             <div>
               <h2 className="text-3xl font-extrabold leading-tight">
-                {lang === 'hi' ? 'रुको! यह धोखा है!' : 'STOP! THIS IS A SCAM!'}
+                {lang === 'hi' ? 'रुको! धोखे के संकेत हैं!' : 'STOP! STRONG SCAM SIGNS!'}
               </h2>
               <p className="text-lg font-bold text-red-100">
                 {lang === 'hi' ? 'अभी कॉल काटिए — कोई पैसे या OTP न दें।' : 'Hang up now — do not pay or share OTP.'}

@@ -499,3 +499,20 @@ test('configured shared quota uses an atomic command and blocks an exhausted bud
     if (oldToken === undefined) delete process.env.UPSTASH_REDIS_REST_TOKEN; else process.env.UPSTASH_REDIS_REST_TOKEN = oldToken;
   }
 });
+
+test('claimed bank authority plus credential request produces critical risk', () => {
+  assert.equal(analyzeTranscript('This is a bank call, share your OTP.').verdict, 'very_likely_scam');
+});
+test('bare links are not presented as verified or safe', () => {
+  const result = analyzeTranscript('https://example.com');
+  assert.equal(result.verdict, 'be_careful');
+  assert.match(result.reasonEn, /cannot be verified/);
+});
+test('contextual redaction handles quoted multiword credentials and invisible separators', () => {
+  const result = maskSensitiveInfo('My password is "example phrase 123". OTP 12\u200b3456.');
+  assert.ok(!result.maskedText.includes('example phrase 123'));
+  assert.ok(!result.maskedText.includes('123456'));
+});
+test('passive notice does not suppress explicit payment to caller', () => {
+  assert.equal(analyzeTranscript('SBI refund has been credited to your account. Pay me.').verdict, 'very_likely_scam');
+});

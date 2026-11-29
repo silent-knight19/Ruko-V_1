@@ -57,7 +57,8 @@ export function isSttSupported(): boolean {
   return getSpeechRecognitionCtor() !== null || hasMediaRecorderStt();
 }
 
-async function transcribeViaWhisper(blob: Blob, lang: string): Promise<string> {
+async function transcribeViaWhisper(blob: Blob, lang: string, signal?: AbortSignal): Promise<string> {
+  if (signal?.aborted) return '';
   const ext = audioFileExtension(blob.type);
   if (!ext || blob.size > 4 * 1024 * 1024) return '';
   const form = new FormData();
@@ -66,6 +67,8 @@ async function transcribeViaWhisper(blob: Blob, lang: string): Promise<string> {
 
   // 1. Try secure serverless proxy (/api/stt) with timeout
   const proxyCtrl = new AbortController();
+  const cancelProxy = () => proxyCtrl.abort();
+  signal?.addEventListener('abort', cancelProxy, { once: true });
   const proxyTimer = window.setTimeout(() => proxyCtrl.abort(), 10000);
   try {
     const res = await fetch('/api/stt', { method: 'POST', body: form, signal: proxyCtrl.signal });
@@ -77,10 +80,11 @@ async function transcribeViaWhisper(blob: Blob, lang: string): Promise<string> {
     // Fall through to local dev key
   } finally {
     window.clearTimeout(proxyTimer);
+    signal?.removeEventListener('abort', cancelProxy);
   }
 
   // 2. Local dev fallback only (never expose client keys in production builds)
-  if (!import.meta.env.DEV) return '';
+  if (signal?.aborted || !import.meta.env.DEV) return '';
   const groqKey = import.meta.env.VITE_GROQ_API_KEY?.trim();
   if (!groqKey) return '';
 
@@ -90,6 +94,8 @@ async function transcribeViaWhisper(blob: Blob, lang: string): Promise<string> {
   directForm.append('language', lang.slice(0, 2));
 
   const directCtrl = new AbortController();
+  const cancelDirect = () => directCtrl.abort();
+  signal?.addEventListener('abort', cancelDirect, { once: true });
   const directTimer = window.setTimeout(() => directCtrl.abort(), 10000);
   try {
     const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
@@ -105,6 +111,7 @@ async function transcribeViaWhisper(blob: Blob, lang: string): Promise<string> {
     return '';
   } finally {
     window.clearTimeout(directTimer);
+    signal?.removeEventListener('abort', cancelDirect);
   }
 }
 
@@ -112,6 +119,7 @@ export class VoiceListener {
   private recognition: SpeechRecognitionInstance | null = null;
   private mediaRecorder: MediaRecorder | null = null;
   private mediaStream: MediaStream | null = null;
+  private transcriptionAbort: AbortController | null = null;
   private silenceTimer: number | null = null;
   private maxTimer: number | null = null;
   private restartTimer: number | null = null;
@@ -298,10 +306,18 @@ export class VoiceListener {
         }
         this.mediaStream = stream;
         const chunks: BlobPart[] = [];
+        let totalBytes = 0;
         const recorder = new MediaRecorder(stream);
         this.mediaRecorder = recorder;
 
         recorder.ondataavailable = (e) => {
+          if (isStale() || this.endFired) return;
+          totalBytes += e.data.size;
+          if (totalBytes > 4 * 1024 * 1024) {
+            this.abort();
+            callbacks.onError('unknown');
+            return;
+          }
           if (e.data.size > 0) chunks.push(e.data);
         };
 
@@ -313,7 +329,10 @@ export class VoiceListener {
 
           try {
             const audioBlob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
-            const text = await transcribeViaWhisper(audioBlob, options.lang ?? 'hi');
+            const controller = new AbortController();
+            this.transcriptionAbort = controller;
+            const text = await transcribeViaWhisper(audioBlob, options.lang ?? 'hi', controller.signal);
+            if (this.transcriptionAbort === controller) this.transcriptionAbort = null;
             if (!isStale() && !this.endFired) {
               if (text) callbacks.onTranscript(text, true);
               this.endFired = true;
@@ -337,13 +356,15 @@ export class VoiceListener {
           this.clearTimers();
           callbacks.onError('unknown');
         };
-        recorder.start();
+        recorder.start(1000);
         this.maxTimer = window.setTimeout(() => {
           if (!isStale()) this.stop();
         }, options.maxMs ?? 8000);
       })
       .catch(() => {
         if (!isStale() && !this.endFired) {
+          this.mediaStream?.getTracks().forEach(t => t.stop());
+          this.mediaStream = null;
           this.active = false;
           this.endFired = true;
           callbacks.onError('mic_blocked');
@@ -387,6 +408,8 @@ export class VoiceListener {
   abort() {
     this.sessionId += 1;
     this.aborted = true;
+    this.transcriptionAbort?.abort();
+    this.transcriptionAbort = null;
     this.active = false;
     this.clearTimers();
     try {

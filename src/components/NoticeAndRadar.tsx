@@ -161,8 +161,8 @@ export function NoticeAndSafeWord({
           onChange={(e) => onSaveSafeWord(e.target.value)}
           placeholder={
             lang === 'hi'
-              ? 'अपना गुप्त शब्द लिखें (जैसे: आम का पेड़)'
-              : 'Set secret word (e.g. Blue Scooter)'
+              ? 'अभ्यास शब्द (असली कोडवर्ड नहीं)'
+              : 'Optional practice word (not your real secret)'
           }
           className="mt-4 w-full rounded-xl border-2 border-stone-300 px-4 py-3 text-base font-bold text-stone-900 focus:border-amber-500 focus:outline-none"
         />

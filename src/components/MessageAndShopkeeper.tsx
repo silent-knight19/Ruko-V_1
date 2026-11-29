@@ -47,8 +47,8 @@ export function MessageCheck({ lang, onAnalyzeMessage, onBack }: MessageCheckPro
             </h2>
             <p className="text-sm font-medium text-stone-600">
               {lang === 'hi'
-                ? 'संदिग्ध मैसेज या लिंक यहाँ पेस्ट करें।'
-                : 'Paste any suspicious SMS, WhatsApp text, or link below.'}
+                ? 'संदिग्ध मैसेज या लिंक पेस्ट करें। Ruko लिंक खोलकर उसकी असलियत नहीं जांचता।'
+                : 'Paste suspicious text or a link. Ruko checks text patterns; it does not open links or verify domain reputation.'}
             </p>
           </div>
         </div>
