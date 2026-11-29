@@ -1,4 +1,5 @@
 import { checkRateLimit, fetchWithTimeout } from './_guard';
+import { maskSensitiveInfo } from '../src/engine/scamEngine';
 
 export const config = {
   runtime: 'edge',
@@ -25,15 +26,6 @@ function extractJson(raw: string): unknown {
   const trimmed = raw.trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
   return JSON.parse(fenced ? fenced[1].trim() : trimmed);
-}
-
-function sanitizeServerPii(text: string): string {
-  return text
-    .replace(/(?<![0-9०-९])([0-9०-९]{4}[\s-]?[0-9०-९]{4}[\s-]?[0-9०-९]{4}[\s-]?[0-9०-९]{4})(?![0-9०-९])/g, '[CARD-MASKED]')
-    .replace(/(?<![0-9०-९])([0-9०-९]{4}[\s-]?[0-9०-९]{4}[\s-]?[0-9०-९]{4})(?![0-9०-९])/g, '[XXXX-XXXX-XXXX]')
-    .replace(/(?<![0-9०-९])([6-9६-९][0-9०-९]{4}[\s-]?[0-9०-९]{5})(?![0-9०-९])/g, '[PHONE-MASKED]')
-    .replace(/\b[A-Z]{5}\d{4}[A-Z]\b/g, '[PAN-MASKED]')
-    .replace(/\b[a-zA-Z0-9._-]+@[a-zA-Z]{2,}\b/g, '[UPI-MASKED]');
 }
 
 export default async function handler(req: Request): Promise<Response> {
@@ -68,7 +60,7 @@ export default async function handler(req: Request): Promise<Response> {
       headers: { 'Content-Type': 'application/json' },
     });
   }
-  const maskedText = sanitizeServerPii(rawMaskedText);
+  const { maskedText } = maskSensitiveInfo(rawMaskedText);
 
   const provider =
     body.provider === 'groq' || body.provider === 'gemini' || body.provider === 'auto'

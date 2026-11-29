@@ -165,10 +165,19 @@ export function NoticeAndSafeWord({
           className="mt-4 w-full rounded-xl border-2 border-stone-300 px-4 py-3 text-base font-bold text-stone-900 focus:border-amber-500 focus:outline-none"
         />
         {safeWord.trim() && (
-          <div className="mt-2 text-xs font-extrabold text-emerald-800">
-            {lang === 'hi'
-              ? '✓ परिवार कोडवर्ड आपके फोन पर सुरक्षित है'
-              : '✓ Family safe-word saved on this device'}
+          <div className="mt-2 flex items-center justify-between gap-2">
+            <span className="text-xs font-extrabold text-emerald-800">
+              {lang === 'hi'
+                ? '✓ परिवार कोडवर्ड आपके फोन पर सुरक्षित है'
+                : '✓ Family safe-word saved on this device'}
+            </span>
+            <button
+              type="button"
+              onClick={() => onSaveSafeWord('')}
+              className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-extrabold text-red-900 hover:bg-red-100"
+            >
+              {lang === 'hi' ? 'मिटाएं' : 'Delete'}
+            </button>
           </div>
         )}
 

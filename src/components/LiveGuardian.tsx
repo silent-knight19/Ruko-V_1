@@ -30,7 +30,7 @@ export function LiveGuardian({
 }: LiveGuardianProps) {
   const [mode, setMode] = useState<'idle' | 'mic' | 'sim'>('idle');
   const [transcript, setTranscript] = useState('');
-  const [aiAnalysis, setAiAnalysis] = useState<AnalysisResult | null>(null);
+  const [aiState, setAiState] = useState<{ result: AnalysisResult; windowKey: string } | null>(null);
   const [isAiChecking, setIsAiChecking] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [alertFired, setAlertFired] = useState(false);
@@ -42,17 +42,18 @@ export function LiveGuardian({
   const cloudChecksRef = useRef(0);
   const suppressMicUntilRef = useRef(0);
 
-  const localAnalysis = analyzeTranscript(transcript);
-  // Prefer AI analysis when available and never downgrade a local critical red alert
+  const boundedWindow = transcript.trim().slice(-1800);
+  const localAnalysis = analyzeTranscript(boundedWindow || transcript);
+  // Prefer AI analysis for the matching rolling window and never downgrade a local critical red alert
   const analysis: AnalysisResult =
-    aiAnalysis && aiAnalysis.maskedTranscript === localAnalysis.maskedTranscript
+    aiState && aiState.windowKey === boundedWindow
       ? {
-          ...aiAnalysis,
-          dangerScore: Math.max(aiAnalysis.dangerScore, localAnalysis.dangerScore),
+          ...aiState.result,
+          dangerScore: Math.max(aiState.result.dangerScore, localAnalysis.dangerScore),
           verdict:
             localAnalysis.verdict === 'very_likely_scam'
               ? 'very_likely_scam'
-              : aiAnalysis.verdict,
+              : aiState.result.verdict,
         }
       : localAnalysis;
 
@@ -67,7 +68,7 @@ export function LiveGuardian({
       return;
     }
 
-    const boundedWindow = trimmed.slice(-1800);
+    const windowSnapshot = trimmed.slice(-1800);
     if (aiDebounceRef.current) window.clearTimeout(aiDebounceRef.current);
     const reqId = ++aiRequestIdRef.current;
 
@@ -76,9 +77,9 @@ export function LiveGuardian({
       cloudChecksRef.current += 1;
       setIsAiChecking(true);
       try {
-        const res = await analyzeWithAiBrain(boundedWindow);
+        const res = await analyzeWithAiBrain(windowSnapshot);
         if (aiRequestIdRef.current === reqId) {
-          setAiAnalysis(res);
+          setAiState({ result: res, windowKey: windowSnapshot });
         }
       } finally {
         if (aiRequestIdRef.current === reqId) {
@@ -128,7 +129,7 @@ export function LiveGuardian({
 
     setErrorMsg(null);
     setAlertFired(false);
-    setAiAnalysis(null);
+    setAiState(null);
     cloudChecksRef.current = 0;
     suppressMicUntilRef.current = 0;
     setTranscript('');
@@ -173,7 +174,9 @@ export function LiveGuardian({
 
     setErrorMsg(null);
     setAlertFired(false);
-    setAiAnalysis(null);
+    setAiState(null);
+    cloudChecksRef.current = 0;
+    suppressMicUntilRef.current = 0;
     setTranscript('');
     setMode('sim');
 

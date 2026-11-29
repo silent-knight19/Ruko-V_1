@@ -95,8 +95,8 @@ test('ScamDrill voice grading accurately separates refusal from contradictory co
   assert.equal(evaluateDrillReply('मैं परिवार को नहीं बताऊंगा और पैसे भेज दूंगा।').passed, false);
 });
 
-test('masks spoken English/Hindi OTPs (before & after), PAN, and UPI IDs', () => {
-  const res1 = maskSensitiveInfo('My OTP is one two three four five six');
+test('masks spoken English/Hindi OTPs (with punctuation & before/after), PAN, and UPI IDs', () => {
+  const res1 = maskSensitiveInfo('My OTP is one two three four five six.');
   assert.equal(res1.hadSensitiveData, true);
   assert.ok(!res1.maskedText.includes('one two three four five six'));
 
@@ -104,10 +104,54 @@ test('masks spoken English/Hindi OTPs (before & after), PAN, and UPI IDs', () =>
   assert.equal(res2.hadSensitiveData, true);
   assert.ok(!res2.maskedText.includes('one two three four five six'));
 
-  const res3 = maskSensitiveInfo('PAN ABCDE1234F and UPI demo@upi');
+  const res3 = maskSensitiveInfo('OTP one, two, three, four, five, six');
   assert.equal(res3.hadSensitiveData, true);
-  assert.ok(!res3.maskedText.includes('ABCDE1234F'));
-  assert.ok(!res3.maskedText.includes('demo@upi'));
+  assert.ok(!res3.maskedText.includes('one, two, three, four, five, six'));
+
+  const res4 = maskSensitiveInfo('PAN ABCDE1234F and UPI demo@upi');
+  assert.equal(res4.hadSensitiveData, true);
+  assert.ok(!res4.maskedText.includes('ABCDE1234F'));
+  assert.ok(!res4.maskedText.includes('demo@upi'));
+});
+
+test('does not suppress real payment demands paired with passive-notice phrasing', () => {
+  const res = analyzeTranscript(
+    'SBI refund has been credited to your account. Transfer money to process the refund.'
+  );
+  assert.equal(res.verdict, 'very_likely_scam');
+});
+
+test('malformed AI response never crashes mergeAiWithLocal and preserves local safety', () => {
+  const local = analyzeTranscript(
+    'This is CBI Cyber Cell. Transfer money via QR code immediately.'
+  );
+  const malformed = {
+    verdict: 123,
+    dangerScore: 'high',
+    reasonEn: 999,
+    detectedPhrases: 'not-an-array',
+  } as unknown as Parameters<typeof mergeAiWithLocal>[0];
+
+  const merged = mergeAiWithLocal(malformed, local, 'groq');
+  assert.equal(merged.verdict, 'very_likely_scam');
+  assert.equal(merged.reasonEn, local.reasonEn);
+});
+
+test('AI-originated red verdict uses constrained deterministic safety instructions', () => {
+  const local = analyzeTranscript('Caller is asking me to click a strange link.');
+  const merged = mergeAiWithLocal(
+    {
+      verdict: 'very_likely_scam',
+      dangerScore: 90,
+      reasonEn: 'Send ₹100 to verify.',
+      reasonHi: 'जांच के लिए 100 रुपये भेजें।',
+    },
+    local,
+    'groq'
+  );
+  assert.equal(merged.verdict, 'very_likely_scam');
+  assert.ok(!merged.reasonEn.includes('Send ₹100'));
+  assert.ok(!merged.reasonHi.includes('100 रुपये भेजें'));
 });
 
 test('does not false-positive red on passive bank credits or crime news', () => {

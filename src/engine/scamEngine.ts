@@ -162,9 +162,9 @@ export function maskSensitiveInfo(text: string): {
     }
   );
 
-  // Mask spoken Hindi/English digit sequences after or before OTP/PIN (e.g. "My OTP is one two three four five six" or "one two three four five six is my OTP")
+  // Mask spoken Hindi/English digit sequences after or before OTP/PIN (with optional commas/punctuation)
   const spokenDigitSeq =
-    '(?:(?:शून्य|एक|दो|तीन|चार|पांच|पाँच|छह|सात|आठ|नौ|zero|one|two|three|four|five|six|seven|eight|nine)(?:\\s+|$)){4,6}';
+    '(?:(?:शून्य|एक|दो|तीन|चार|पांच|पाँच|छह|सात|आठ|नौ|zero|one|two|three|four|five|six|seven|eight|nine)(?:[\\s,।.!?]+|$)){4,6}';
   masked = masked.replace(
     new RegExp(`((?:otp|pin|ओटीपी|पिन)[^0-9०-९]{0,24}?)(${spokenDigitSeq})`, 'gi'),
     (_m, prefix: string) => {
@@ -321,6 +321,10 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
     /\b(tell|give|send|share|enter|provide|verify|confirm|read|dictate)\b|(?:बताओ|बताइए|बताएं|दीजिए|दो|भेजो|भेजें|डालें|डालो)/i.test(
       nonNegatedText
     );
+  const hasExplicitPaymentDemand =
+    /\b(transfer\s+(?:money|amount|now|immediately|rs|₹|\d)|pay\s+(?:now|immediately|fine|fee|rs|₹|\d)|deposit\s+(?:money|amount|now|rs|₹|\d)|send\s+money|qr\s*code|scan|fine|penalty|fee)\b|(?:पैसे\s*(?:भेज|दे|ट्रांसफर|जमा)|रुपये\s*(?:भेज|दे|ट्रांसफर|जमा)|ट्रांसफर\s*(?:करें|करो)|स्कैन|जुर्माना)/i.test(
+      nonNegatedText
+    );
 
   // Passive informational/news notices without any demand or coercion
   const isPassiveNotice =
@@ -328,6 +332,7 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
       nonNegatedText
     ) &&
     !hasExplicitCredentialDemand &&
+    !hasExplicitPaymentDemand &&
     !categoriesPresent.includes('isolation') &&
     !categoriesPresent.includes('remote_access');
 

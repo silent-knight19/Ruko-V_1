@@ -366,6 +366,12 @@ export function App() {
                   {lang === 'hi' ? 'लिखकर बताएं' : 'Type instead'}
                 </button>
               </div>
+
+              <p className="mt-4 text-xs font-bold text-stone-600">
+                {lang === 'hi'
+                  ? 'सुरक्षा नियम: कृपया माइक में अपना असली OTP, PIN या पासवर्ड न बोलें।'
+                  : 'Privacy tip: Please do not speak your real OTP, PIN, or password.'}
+              </p>
             </div>
 
             <div className="space-y-5 lg:col-span-5">
@@ -702,8 +708,8 @@ export function App() {
             </h2>
             <p className="mt-1 text-sm text-stone-500">
               {lang === 'hi'
-                ? 'चुप होने पर अपने आप रुक जाएगा'
-                : 'Stops automatically when you pause'}
+                ? 'चुप होने पर अपने आप रुक जाएगा • असली OTP/PIN न बोलें'
+                : 'Stops automatically when you pause • Do not speak real OTP/PIN'}
             </p>
 
             <div className="mt-5 min-h-[90px] rounded-2xl bg-stone-100 p-4 text-left text-lg font-medium text-stone-900">

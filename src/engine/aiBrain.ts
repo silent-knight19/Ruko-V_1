@@ -276,10 +276,14 @@ export function mergeAiWithLocal(
     reasonHi:
       localBaseline.verdict === 'very_likely_scam'
         ? localBaseline.reasonHi
+        : verdict === 'very_likely_scam'
+        ? 'कॉलर की बातों में खतरे के मजबूत संकेत हैं — तुरंत कॉल काटें, पैसे या OTP न दें।'
         : ai.reasonHi?.trim() || localBaseline.reasonHi,
     reasonEn:
       localBaseline.verdict === 'very_likely_scam'
         ? localBaseline.reasonEn
+        : verdict === 'very_likely_scam'
+        ? 'Strong scam signs detected — hang up immediately and do not send money or OTP.'
         : ai.reasonEn?.trim() || localBaseline.reasonEn,
     nextPredictionHi:
       verdict === 'very_likely_scam'
