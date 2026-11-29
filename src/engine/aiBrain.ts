@@ -286,9 +286,13 @@ export function mergeAiWithLocal(
 
 async function callServerProxy(
   maskedText: string,
-  provider: AiProvider
+  provider: AiProvider,
+  signal?: AbortSignal
 ): Promise<{ source: 'groq' | 'gemini'; data: AiJsonResponse } | null> {
   const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (signal?.aborted) return null;
+  signal?.addEventListener('abort', abort, { once: true });
   const timer = window.setTimeout(() => controller.abort(), 10000);
 
   try {
@@ -311,6 +315,7 @@ async function callServerProxy(
     return null;
   } finally {
     window.clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
   }
 }
 
@@ -408,7 +413,7 @@ async function callGemini(
  */
 let activeAnalysisSeq = 0;
 
-export async function analyzeWithAiBrain(rawText: string): Promise<AnalysisResult> {
+export async function analyzeWithAiBrain(rawText: string, signal?: AbortSignal): Promise<AnalysisResult> {
   const startedAt = performance.now();
   const reqSeq = ++activeAnalysisSeq;
   // Always mask PII locally before any cloud call
@@ -434,7 +439,8 @@ export async function analyzeWithAiBrain(rawText: string): Promise<AnalysisResul
 
   try {
     // 1. Try secure serverless proxy (/api/analyze) first (used in production deployment)
-    const proxyRes = await callServerProxy(localBaseline.maskedTranscript, currentStatus.provider);
+    const proxyRes = await callServerProxy(localBaseline.maskedTranscript, currentStatus.provider, signal);
+    if (signal?.aborted) return localBaseline;
     if (proxyRes) {
       try {
         const merged = mergeAiWithLocal(proxyRes.data, localBaseline, proxyRes.source);

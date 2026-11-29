@@ -386,25 +386,29 @@ export async function speakText(text: string, lang: Language = 'hi'): Promise<vo
 }
 
 // Keep the natural online voice; use the fixed Hindi clip offline or if cloud speech fails.
+export function isTtsSpeaking(): boolean { return currentStatus.isSpeaking; }
+
 export async function speakEmergency(text: string, lang: Language): Promise<void> {
   if (lang !== 'hi') return speakText(text, lang);
   stopSpeaking();
   const seq = speechSeqId;
   const cleaned = normalizeTtsText(text, lang);
-  if (typeof navigator !== 'undefined' && navigator.onLine !== false &&
-      (currentStatus.provider === 'auto' || currentStatus.provider === 'deepgram')) {
-    const ok = await speakWithDeepgram(cleaned, lang, seq);
-    if (ok || seq !== speechSeqId) return;
-  }
-  if (seq !== speechSeqId) return;
+  // Immediate bundled audio; supplementary natural speech follows, not the reverse.
   try {
     currentStatus.isSpeaking = true;
     currentStatus.lastUsedEngine = 'bundled';
     notify();
     await playAudioBlob(bundledHindiEmergency(), seq);
   } catch {
-    if (seq === speechSeqId) await speakWithWebSpeech(cleaned, lang, seq);
+    // Autoplay or codec failure: fall through to the existing speech waterfall.
   }
+  if (seq !== speechSeqId) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine !== false &&
+      (currentStatus.provider === 'auto' || currentStatus.provider === 'deepgram')) {
+    const ok = await speakWithDeepgram(cleaned, lang, seq);
+    if (ok || seq !== speechSeqId) return;
+  }
+  if (seq === speechSeqId) await speakWithWebSpeech(cleaned, lang, seq);
 }
 
 export function triggerEmergencyAlert() {

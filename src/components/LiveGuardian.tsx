@@ -1,3 +1,4 @@
+import { MAX_TRANSCRIPT_CHARS } from '../engine/riskPolicy';
 import { useEffect, useRef, useState } from 'react';
 import {
   Mic,
@@ -14,12 +15,12 @@ import { analyzeTranscript } from '../engine/scamEngine';
 import { applySessionSafetyFloor, criticalSessionAnalysis, selectPeakAnalysis } from '../engine/sessionSafety';
 import type { AnalysisResult, DemoScenario, Gender, Language } from '../types';
 import { VoiceListener, isContinuousSttSupported } from '../voice/sttService';
-import { speakText, speakEmergency, stopSpeaking, triggerEmergencyAlert } from '../voice/ttsService';
+import { speakText, speakEmergency, stopSpeaking, triggerEmergencyAlert, isTtsSpeaking } from '../voice/ttsService';
 
 interface LiveGuardianProps {
   lang: Language;
   gender: Gender;
-  onFinishToVerdict: (transcript: string, analysis: AnalysisResult) => void;
+  onFinishToVerdict: (transcript: string, analysis: AnalysisResult, isDemo?: boolean) => void;
   onCancel: () => void;
 }
 
@@ -31,6 +32,12 @@ export function LiveGuardian({
 }: LiveGuardianProps) {
   const [mode, setMode] = useState<'idle' | 'mic' | 'sim'>('idle');
   const [transcript, setTranscript] = useState('');
+  const [confirmedTranscript, setConfirmedTranscript] = useState('');
+  const confirmedRef = useRef('');
+  const demoRef = useRef(false);
+  const liveEpochRef = useRef(0);
+  const cloudAbortRef = useRef<AbortController | null>(null);
+  const lastCloudWindowRef = useRef('');
   const [aiState, setAiState] = useState<{ result: AnalysisResult; windowKey: string } | null>(null);
   const [isAiChecking, setIsAiChecking] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -47,94 +54,95 @@ export function LiveGuardian({
   const suppressMicUntilRef = useRef(0);
 
   const boundedWindow = transcript.trim().slice(-1800);
-  const localAnalysis = analyzeTranscript(boundedWindow || transcript);
-  // Prefer AI analysis for the matching rolling window and never downgrade a local critical red alert
-  const analysis: AnalysisResult =
-    aiState && aiState.windowKey === boundedWindow
-      ? {
-          ...aiState.result,
-          dangerScore: Math.max(aiState.result.dangerScore, localAnalysis.dangerScore),
-          verdict:
-            localAnalysis.verdict === 'very_likely_scam'
-              ? 'very_likely_scam'
-              : aiState.result.verdict,
-        }
-      : localAnalysis;
+  const confirmedWindow = confirmedTranscript.trim().slice(-1800);
+  const localAnalysis = analyzeTranscript(boundedWindow);
+  const confirmedLocal = analyzeTranscript(confirmedWindow);
+  const confirmedAnalysis = aiState && aiState.windowKey === confirmedWindow
+    ? applySessionSafetyFloor(aiState.result, confirmedLocal)
+    : confirmedLocal;
+  const analysis = applySessionSafetyFloor(
+    boundedWindow === confirmedWindow ? confirmedAnalysis : localAnalysis,
+    peakAnalysis
+  );
+  const rawDangerPct = confirmedAnalysis.dangerScore;
+  const dangerPct = Math.max(analysis.dangerScore, peakDanger);
+  const isRedAlert = confirmedRed || analysis.verdict === 'very_likely_scam';
+  const confirmedCritical = confirmedRed || confirmedAnalysis.verdict === 'very_likely_scam' || peakAnalysis?.verdict === 'very_likely_scam';
 
-  const rawDangerPct = analysis.dangerScore;
-  const dangerPct = Math.max(rawDangerPct, peakDanger);
-  const isRedAlert =
-    confirmedRed || analysis.verdict === 'very_likely_scam' || dangerPct >= 65;
-
-  // Preserve cumulative peak danger, confirmed red verdict, and highest-risk analysis across rolling windows
+  // Interim speech can warn provisionally, but only finalized speech can latch a session verdict.
   useEffect(() => {
-    if (rawDangerPct > peakDanger) {
-      setPeakDanger(rawDangerPct);
-    }
-    if ((analysis.verdict === 'very_likely_scam' || rawDangerPct >= 65) && !confirmedRed) {
-      setConfirmedRed(true);
-    }
-    const candidate = analysis.verdict === 'very_likely_scam' || rawDangerPct >= 65
-      ? criticalSessionAnalysis(analysis)
-      : analysis;
+    if (!confirmedWindow) return;
+    if (rawDangerPct > peakDanger) setPeakDanger(rawDangerPct);
+    if (confirmedAnalysis.verdict === 'very_likely_scam' && !confirmedRed) setConfirmedRed(true);
+    const candidate = confirmedAnalysis.verdict === 'very_likely_scam' ? criticalSessionAnalysis(confirmedAnalysis) : confirmedAnalysis;
     const nextPeak = selectPeakAnalysis(peakAnalysis, candidate);
     if (nextPeak !== peakAnalysis) setPeakAnalysis(nextPeak);
-  }, [rawDangerPct, peakDanger, analysis, confirmedRed, peakAnalysis]);
+  }, [confirmedWindow, rawDangerPct, peakDanger, confirmedAnalysis, confirmedRed, peakAnalysis]);
 
-  // Debounced live AI analysis on a bounded rolling window (max 8 cloud checks/session)
+  // Periodic bounded, single-flight checks do not require a pause in speech.
   useEffect(() => {
-    const trimmed = transcript.trim();
-    const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
-    if (!trimmed || wordCount < 4 || cloudChecksRef.current >= 8) {
-      return;
-    }
-
-    const windowSnapshot = trimmed.slice(-1800);
-    if (aiDebounceRef.current) window.clearTimeout(aiDebounceRef.current);
-    const reqId = ++aiRequestIdRef.current;
-
-    aiDebounceRef.current = window.setTimeout(async () => {
-      if (cloudChecksRef.current >= 8) return;
+    if (mode === 'idle') return;
+    const check = async () => {
+      const snapshot = confirmedRef.current.trim().slice(-1800);
+      if (snapshot.split(/\s+/).filter(Boolean).length < 4 ||
+          snapshot === lastCloudWindowRef.current || cloudChecksRef.current >= 8 || cloudAbortRef.current) return;
+      lastCloudWindowRef.current = snapshot;
       cloudChecksRef.current += 1;
+      const reqId = ++aiRequestIdRef.current;
+      const controller = new AbortController();
+      cloudAbortRef.current = controller;
       setIsAiChecking(true);
       try {
-        const res = await analyzeWithAiBrain(windowSnapshot);
-        if (aiRequestIdRef.current === reqId) {
-          setAiState({ result: res, windowKey: windowSnapshot });
+        const result = await analyzeWithAiBrain(snapshot, controller.signal);
+        if (aiRequestIdRef.current === reqId && !controller.signal.aborted) {
+          setAiState({ result, windowKey: snapshot });
+          setPeakAnalysis(previous => selectPeakAnalysis(previous, result));
         }
       } finally {
-        if (aiRequestIdRef.current === reqId) {
-          setIsAiChecking(false);
-        }
+        if (cloudAbortRef.current === controller) cloudAbortRef.current = null;
+        if (aiRequestIdRef.current === reqId) setIsAiChecking(false);
       }
-    }, 1500);
-
-    return () => {
-      if (aiDebounceRef.current) window.clearTimeout(aiDebounceRef.current);
     };
-  }, [transcript]);
+    aiDebounceRef.current = window.setInterval(() => { void check(); }, 2500);
+    return () => {
+      if (aiDebounceRef.current !== null) window.clearInterval(aiDebounceRef.current);
+      aiDebounceRef.current = null;
+    };
+  }, [mode]);
+
+  const invalidateCloud = () => {
+    aiRequestIdRef.current += 1;
+    cloudAbortRef.current?.abort();
+    cloudAbortRef.current = null;
+    if (aiDebounceRef.current !== null) window.clearInterval(aiDebounceRef.current);
+    aiDebounceRef.current = null;
+    setIsAiChecking(false);
+  };
 
   // Fire emergency chime + vibration + spoken stop warning once when crossing threshold
   useEffect(() => {
-    if (isRedAlert && !alertFired && mode !== 'idle') {
+    if (confirmedCritical && !alertFired && mode !== 'idle') {
       setAlertFired(true);
-      suppressMicUntilRef.current = Date.now() + 4000;
+      const epoch = liveEpochRef.current;
+      suppressMicUntilRef.current = Infinity;
       triggerEmergencyAlert();
       void speakEmergency(
         lang === 'hi'
           ? 'रुको! यह बहुत ज़्यादा धोखा लग रहा है, कॉल काटिए।'
           : 'Stop! This looks like a scam. Hang up now.',
         lang
-      );
+      ).finally(() => { if (liveEpochRef.current === epoch) suppressMicUntilRef.current = Date.now() + 800; });
     }
-  }, [isRedAlert, alertFired, mode, lang]);
+  }, [confirmedCritical, alertFired, mode, lang]);
 
   useEffect(() => {
     return () => {
       aiRequestIdRef.current += 1;
+      cloudAbortRef.current?.abort();
+      liveEpochRef.current += 1;
       listenerRef.current?.abort();
       if (simTimerRef.current) window.clearTimeout(simTimerRef.current);
-      if (aiDebounceRef.current) window.clearTimeout(aiDebounceRef.current);
+      if (aiDebounceRef.current !== null) window.clearInterval(aiDebounceRef.current);
       stopSpeaking();
     };
   }, []);
@@ -151,9 +159,12 @@ export function LiveGuardian({
 
     listenerRef.current?.abort();
     if (simTimerRef.current) window.clearTimeout(simTimerRef.current);
-    aiRequestIdRef.current += 1;
-    if (aiDebounceRef.current) window.clearTimeout(aiDebounceRef.current);
-    setIsAiChecking(false);
+    invalidateCloud();
+    liveEpochRef.current += 1;
+    stopSpeaking();
+    lastCloudWindowRef.current = '';
+    confirmedRef.current = '';
+    setConfirmedTranscript('');
     setErrorMsg(null);
     setAlertFired(false);
     setPeakDanger(0);
@@ -163,22 +174,28 @@ export function LiveGuardian({
     cloudChecksRef.current = 0;
     suppressMicUntilRef.current = 0;
     setTranscript('');
+    demoRef.current = false;
     setMode('mic');
 
     const listener = new VoiceListener();
     listenerRef.current = listener;
 
     listener.start(
-      { lang: lang === 'hi' ? 'hi-IN' : 'en-IN', continuous: true, autoRestart: true },
+      { lang: lang === 'hi' ? 'hi-IN' : 'en-IN', continuous: true, autoRestart: true, maxMs: 10 * 60 * 1000, shouldAcceptSpeech: () => Date.now() >= suppressMicUntilRef.current && !isTtsSpeaking() },
       {
-        onTranscript: (text) => {
+        onTranscript: (text, isFinal, finalized) => {
           if (Date.now() < suppressMicUntilRef.current) return;
-          setTranscript(text);
+          setTranscript(text.slice(-MAX_TRANSCRIPT_CHARS));
+          const confirmed = finalized ?? (isFinal ? text : confirmedRef.current);
+          confirmedRef.current = confirmed.slice(-MAX_TRANSCRIPT_CHARS);
+          setConfirmedTranscript(confirmedRef.current);
         },
         onEnd: () => {
+          invalidateCloud();
           setMode('idle');
         },
         onError: (code) => {
+          invalidateCloud();
           setMode('idle');
           if (code === 'mic_blocked') {
             setErrorMsg(
@@ -201,9 +218,12 @@ export function LiveGuardian({
   const startSimulatedCall = (scenario: DemoScenario) => {
     listenerRef.current?.abort();
     if (simTimerRef.current) window.clearTimeout(simTimerRef.current);
-    aiRequestIdRef.current += 1;
-    if (aiDebounceRef.current) window.clearTimeout(aiDebounceRef.current);
-    setIsAiChecking(false);
+    invalidateCloud();
+    liveEpochRef.current += 1;
+    stopSpeaking();
+    lastCloudWindowRef.current = '';
+    confirmedRef.current = '';
+    setConfirmedTranscript('');
 
     setErrorMsg(null);
     setAlertFired(false);
@@ -214,6 +234,7 @@ export function LiveGuardian({
     cloudChecksRef.current = 0;
     suppressMicUntilRef.current = 0;
     setTranscript('');
+    demoRef.current = true;
     setMode('sim');
 
     const lines = scenario.liveLines;
@@ -221,12 +242,15 @@ export function LiveGuardian({
 
     const pushNext = () => {
       if (idx >= lines.length) {
+        invalidateCloud();
         setMode('idle');
         return;
       }
       const nextLine = lines[idx];
       idx += 1;
-      setTranscript((prev) => (prev ? `${prev} ${nextLine}` : nextLine));
+      confirmedRef.current = (confirmedRef.current + ' ' + nextLine).trim().slice(-MAX_TRANSCRIPT_CHARS);
+      setConfirmedTranscript(confirmedRef.current);
+      setTranscript(confirmedRef.current);
       simTimerRef.current = window.setTimeout(pushNext, 2200);
     };
 
@@ -234,7 +258,9 @@ export function LiveGuardian({
   };
 
   const stopLive = () => {
-    listenerRef.current?.stop();
+    listenerRef.current?.abort();
+    invalidateCloud();
+    liveEpochRef.current += 1;
     if (simTimerRef.current) window.clearTimeout(simTimerRef.current);
     stopSpeaking();
     setMode('idle');
@@ -290,10 +316,10 @@ export function LiveGuardian({
       <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
         <div className="flex items-center justify-between text-sm font-extrabold">
           <span className="text-stone-700">
-            {lang === 'hi' ? 'खतरे का मीटर (Danger Meter)' : 'Danger Meter'}
+            {lang === 'hi' ? 'खतरे का अनुमान' : 'Heuristic Risk Meter'}
           </span>
           <span className={dangerPct >= 65 ? 'text-red-700' : 'text-amber-700'}>
-            {dangerPct}%
+            {dangerPct}/100
           </span>
         </div>
         <div className="mt-2 h-4 w-full overflow-hidden rounded-full bg-stone-200">
@@ -376,6 +402,7 @@ export function LiveGuardian({
         </p>
       </div>
 
+      {mode === 'mic' && <p className="text-xs text-stone-600">{lang === 'hi' ? 'बोलते समय पहचान बदल सकती है। पुष्टि किए शब्दों पर ही खतरा दर्ज होता है। Ruko की आवाज़ के दौरान सुनना रुक सकता है।' : 'Interim speech may change. Only finalized speech latches risk. Monitoring may pause while Ruko speaks.'}</p>}
       {errorMsg && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-bold text-amber-950">
           {errorMsg}
@@ -405,10 +432,10 @@ export function LiveGuardian({
         <button
           onClick={() => {
             stopLive();
-            if (transcript.trim()) {
-              const current = isRedAlert ? criticalSessionAnalysis(analysis, dangerPct) : analysis;
+            if (confirmedTranscript.trim()) {
+              const current = confirmedAnalysis.verdict === 'very_likely_scam' ? criticalSessionAnalysis(confirmedAnalysis) : confirmedAnalysis;
               const finalResult = applySessionSafetyFloor(current, peakAnalysis);
-              onFinishToVerdict(transcript, finalResult);
+              onFinishToVerdict(confirmedTranscript, finalResult, demoRef.current);
             } else {
               onCancel();
             }

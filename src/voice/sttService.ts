@@ -3,7 +3,7 @@ import { MAX_TRANSCRIPT_CHARS } from '../engine/riskPolicy';
 export type SttErrorCode = 'unsupported' | 'mic_blocked' | 'no_speech' | 'network' | 'unknown';
 
 export interface SttCallbacks {
-  onTranscript: (text: string, isFinal: boolean) => void;
+  onTranscript: (text: string, isFinal: boolean, confirmedText?: string) => void;
   onEnd: () => void;
   onError: (code: SttErrorCode) => void;
 }
@@ -126,6 +126,7 @@ export class VoiceListener {
       lang?: string;
       continuous?: boolean;
       autoRestart?: boolean;
+      shouldAcceptSpeech?: () => boolean;
       silenceMs?: number;
       initialWaitMs?: number;
       maxMs?: number;
@@ -201,7 +202,7 @@ export class VoiceListener {
       rec.maxAlternatives = 1;
 
       rec.onresult = (event) => {
-        if (!this.active || isStale()) return;
+        if (!this.active || isStale() || options.shouldAcceptSpeech?.() === false) return;
         resetSilenceTimer(options.silenceMs ?? 1500);
 
         let interim = '';
@@ -209,13 +210,14 @@ export class VoiceListener {
           const res = event.results[i];
           const piece = res[0]?.transcript ?? '';
           if (res.isFinal) {
-            accumulatedFinal += (accumulatedFinal ? ' ' : '') + piece.trim();
+            const next = accumulatedFinal + (accumulatedFinal ? ' ' : '') + piece.trim();
+            accumulatedFinal = autoRestart ? next.slice(-MAX_TRANSCRIPT_CHARS) : next.slice(0, MAX_TRANSCRIPT_CHARS);
           } else {
             interim += piece;
           }
         }
         const combined = [accumulatedFinal, interim.trim()].filter(Boolean).join(' ');
-        callbacks.onTranscript(combined, interim.length === 0);
+        callbacks.onTranscript(autoRestart ? combined.slice(-MAX_TRANSCRIPT_CHARS) : combined.slice(0, MAX_TRANSCRIPT_CHARS), interim.length === 0, accumulatedFinal);
       };
 
       rec.onerror = (event) => {
@@ -269,14 +271,8 @@ export class VoiceListener {
 
     bootRecognition();
 
-    if (!autoRestart) {
-      resetSilenceTimer(options.initialWaitMs ?? 4500);
-      if (options.maxMs) {
-        this.maxTimer = window.setTimeout(() => {
-          triggerFinish();
-        }, options.maxMs);
-      }
-    }
+    if (!autoRestart) resetSilenceTimer(options.initialWaitMs ?? 4500);
+    if (options.maxMs) this.maxTimer = window.setTimeout(triggerFinish, options.maxMs);
     return true;
   }
 
@@ -333,6 +329,14 @@ export class VoiceListener {
           }
         };
 
+        recorder.onerror = () => {
+          stream.getTracks().forEach(t => t.stop());
+          if (isStale() || this.endFired) return;
+          this.active = false;
+          this.endFired = true;
+          this.clearTimers();
+          callbacks.onError('unknown');
+        };
         recorder.start();
         this.maxTimer = window.setTimeout(() => {
           if (!isStale()) this.stop();
