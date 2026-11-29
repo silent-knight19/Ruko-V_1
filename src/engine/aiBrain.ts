@@ -70,8 +70,10 @@ const CATEGORY_LABELS: Record<FlagCategory, { hi: string; en: string }> = {
   remote_access: { hi: 'स्क्रीन शेयर / संदिग्ध लिंक', en: 'Remote Access / Link' },
 };
 
-const hasGroqKey = () => Boolean(import.meta.env.VITE_GROQ_API_KEY?.trim());
-const hasGeminiKey = () => Boolean(import.meta.env.VITE_GEMINI_API_KEY?.trim());
+const hasGroqKey = () =>
+  import.meta.env.DEV && Boolean(import.meta.env.VITE_GROQ_API_KEY?.trim());
+const hasGeminiKey = () =>
+  import.meta.env.DEV && Boolean(import.meta.env.VITE_GEMINI_API_KEY?.trim());
 
 type AiListener = (status: AiStatus) => void;
 const listeners = new Set<AiListener>();
@@ -133,14 +135,59 @@ function extractJson(raw: string): AiJsonResponse {
   const trimmed = raw.trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
   const candidate = fenced ? fenced[1].trim() : trimmed;
-  return JSON.parse(candidate) as AiJsonResponse;
+  const parsed: unknown = JSON.parse(candidate);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('AI response is not a JSON object');
+  }
+  return sanitizeAiResponse(parsed as Record<string, unknown>);
+}
+
+function sanitizeAiResponse(obj: Record<string, unknown>): AiJsonResponse {
+  const safePhrases: Array<{ phrase: string; category: FlagCategory }> = [];
+  if (Array.isArray(obj.detectedPhrases)) {
+    for (const item of obj.detectedPhrases) {
+      if (
+        item &&
+        typeof item === 'object' &&
+        typeof (item as { phrase?: unknown }).phrase === 'string' &&
+        typeof (item as { category?: unknown }).category === 'string'
+      ) {
+        safePhrases.push({
+          phrase: (item as { phrase: string }).phrase,
+          category: (item as { category: FlagCategory }).category,
+        });
+      }
+    }
+  }
+
+  return {
+    verdict: typeof obj.verdict === 'string' ? (obj.verdict as VerdictLevel) : undefined,
+    dangerScore: typeof obj.dangerScore === 'number' ? obj.dangerScore : undefined,
+    playbookId:
+      obj.playbookId === null || typeof obj.playbookId === 'string'
+        ? (obj.playbookId as PlaybookId | null)
+        : undefined,
+    currentStage:
+      typeof obj.currentStage === 'string' ? (obj.currentStage as ScriptStage) : undefined,
+    reasonHi: typeof obj.reasonHi === 'string' ? obj.reasonHi : undefined,
+    reasonEn: typeof obj.reasonEn === 'string' ? obj.reasonEn : undefined,
+    nextPredictionHi:
+      typeof obj.nextPredictionHi === 'string' ? obj.nextPredictionHi : undefined,
+    nextPredictionEn:
+      typeof obj.nextPredictionEn === 'string' ? obj.nextPredictionEn : undefined,
+    detectedPhrases: safePhrases,
+  };
 }
 
 export function mergeAiWithLocal(
-  ai: AiJsonResponse,
+  rawAi: AiJsonResponse,
   localBaseline: AnalysisResult,
   source: 'groq' | 'gemini'
 ): AnalysisResult {
+  const ai =
+    rawAi && typeof rawAi === 'object' && !Array.isArray(rawAi)
+      ? sanitizeAiResponse(rawAi as unknown as Record<string, unknown>)
+      : {};
   let verdict: VerdictLevel =
     ai.verdict && VALID_VERDICTS.includes(ai.verdict) ? ai.verdict : localBaseline.verdict;
 
@@ -388,9 +435,14 @@ export async function analyzeWithAiBrain(rawText: string): Promise<AnalysisResul
     // 1. Try secure serverless proxy (/api/analyze) first (used in production deployment)
     const proxyRes = await callServerProxy(localBaseline.maskedTranscript, currentStatus.provider);
     if (proxyRes) {
-      currentStatus.lastUsedEngine = proxyRes.source;
-      currentStatus.lastLatencyMs = Math.round(performance.now() - startedAt);
-      return mergeAiWithLocal(proxyRes.data, localBaseline, proxyRes.source);
+      try {
+        const merged = mergeAiWithLocal(proxyRes.data, localBaseline, proxyRes.source);
+        currentStatus.lastUsedEngine = proxyRes.source;
+        currentStatus.lastLatencyMs = Math.round(performance.now() - startedAt);
+        return merged;
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : 'Invalid proxy response');
+      }
     }
 
     // 2. Local dev fallback only (never run direct client-key calls in production builds)

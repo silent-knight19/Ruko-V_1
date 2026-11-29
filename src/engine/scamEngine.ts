@@ -75,8 +75,8 @@ const CATEGORY_RULES: CategoryRule[] = [
     labelEn: 'OTP / PIN / Sensitive Data',
     weight: 35,
     patterns: [
-      /\b(otp|pin|upi pin|cvv|password|aadhaar|aadhar|pan card|atm|card number)\b/gi,
-      /(?:ओटीपी|पिन|पासवर्ड|आधार|कार्ड नंबर|सीवीवी)/gi,
+      /\b(otp|pin|upi pin|cvv|password|aadhaar|aadhar|pan card|atm|card number|(?:six|6|four|4)[- ]digit\s+(?:verification\s+)?(?:number|code)|verification\s+(?:number|code))\b/gi,
+      /(?:ओटीपी|पिन|पासवर्ड|आधार|कार्ड नंबर|सीवीवी|वेरिफिकेशन\s*नंबर)/gi,
     ],
   },
   {
@@ -121,7 +121,7 @@ export function maskSensitiveInfo(text: string): {
     return '[PHONE-MASKED]';
   });
 
-  // Mask 3-4 digit CVV near CVV keyword
+  // Mask 3-4 digit CVV after or before CVV keyword
   masked = masked.replace(
     /((?:cvv|सीवीवी)[^0-9०-९]{0,15})([0-9०-९]{3,4})(?![0-9०-९])/gi,
     (_m, prefix: string) => {
@@ -129,13 +129,45 @@ export function maskSensitiveInfo(text: string): {
       return `${prefix}[XXX]`;
     }
   );
+  masked = masked.replace(
+    /(?<![0-9०-९])([0-9०-९]{3,4})([^0-9०-९]{0,15}(?:cvv|सीवीवी))/gi,
+    (_m, _digits: string, suffix: string) => {
+      hadSensitiveData = true;
+      return `[XXX]${suffix}`;
+    }
+  );
 
-  // Mask spaced-out 4-6 digit OTP/PIN (e.g. "OTP is 1 2 3 4 5 6")
+  // Mask hyphenated 6-digit OTP (e.g. "OTP 123-456")
+  masked = masked.replace(
+    /((?:otp|pin|ओटीपी|पिन|code|कोड)[^0-9०-९]{0,15})([0-9०-९]{3}-[0-9०-९]{3})(?![0-9०-९])/gi,
+    (_m, prefix: string) => {
+      hadSensitiveData = true;
+      return `${prefix}[XXXX]`;
+    }
+  );
+
+  // Mask spaced-out 4-6 digit OTP/PIN after or before keywords (e.g. "OTP is 1 2 3 4 5 6" or "1 2 3 4 5 6 is my OTP")
   masked = masked.replace(
     /((?:otp|pin|ओटीपी|पिन|code|कोड)[^0-9०-९]{0,15})((?:[0-9०-९]\s+){3,5}[0-9०-९])(?![0-9०-९])/gi,
     (_m, prefix: string) => {
       hadSensitiveData = true;
       return `${prefix}[XXXX]`;
+    }
+  );
+  masked = masked.replace(
+    /(?<![0-9०-९])((?:[0-9०-९]\s+){3,5}[0-9०-९])([^0-9०-९]{0,15}(?:otp|pin|ओटीपी|पिन|code|कोड))/gi,
+    (_m, _digits: string, suffix: string) => {
+      hadSensitiveData = true;
+      return `[XXXX]${suffix}`;
+    }
+  );
+
+  // Mask spoken Hindi/English digit sequences after OTP/PIN (e.g. "ओटीपी एक दो तीन चार पांच छह")
+  masked = masked.replace(
+    /((?:otp|pin|ओटीपी|पिन)[^0-9०-९a-zA-Z]{0,12})((?:(?:शून्य|एक|दो|तीन|चार|पांच|पाँच|छह|सात|आठ|नौ|zero|one|two|three|four|five|six|seven|eight|nine)\s*){4,6})/gi,
+    (_m, prefix: string) => {
+      hadSensitiveData = true;
+      return `${prefix}[XXXX] `;
     }
   );
 
@@ -259,10 +291,23 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
 
   const categoriesPresent = Array.from(new Set(flags.map((f) => f.category)));
 
-  // If a genuine security warning ("do not share it with anyone") is present without
-  // any fear/isolation/payment/remote_access pressure, don't flag informational OTP SMS as red.
+  // Build text with negated safety-advice spans blanked out so we can check if
+  // ANY non-negated clause still contains an explicit credential demand.
+  let nonNegatedText = maskedText;
+  for (let i = negatedSpans.length - 1; i >= 0; i--) {
+    const [ns, ne] = negatedSpans[i];
+    nonNegatedText = nonNegatedText.slice(0, ns) + ' ' + nonNegatedText.slice(ne);
+  }
+  const hasExplicitCredentialDemand =
+    /\b(tell|give|send|share|enter|provide|verify|confirm|read|dictate)\b|(?:बताओ|बताइए|बताएं|दीजिए|दो|भेजो|भेजें|डालें|डालो)/i.test(
+      nonNegatedText
+    );
+
+  // Only treat as informational OTP SMS when a safety warning is present AND
+  // there is no explicit credential demand or pressure anywhere outside the negated warning.
   const isInformationalOtpWarning =
     negatedSpans.length > 0 &&
+    !hasExplicitCredentialDemand &&
     !categoriesPresent.includes('fear') &&
     !categoriesPresent.includes('isolation') &&
     !categoriesPresent.includes('payment') &&

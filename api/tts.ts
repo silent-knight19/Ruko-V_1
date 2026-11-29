@@ -23,12 +23,16 @@ export default async function handler(req: Request): Promise<Response> {
     });
   }
 
-  let body: { text?: string; lang?: string };
+  let parsed: unknown;
   try {
-    body = (await req.json()) as { text?: string; lang?: string };
+    parsed = await req.json();
   } catch {
     return new Response(JSON.stringify({ error: 'Invalid JSON body' }), { status: 400 });
   }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return new Response(JSON.stringify({ error: 'Expected JSON object body' }), { status: 400 });
+  }
+  const body = parsed as { text?: unknown; lang?: unknown };
 
   const text = typeof body.text === 'string' ? body.text.trim() : '';
   if (!text) {

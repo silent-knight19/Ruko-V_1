@@ -50,17 +50,19 @@ test('preserves exact highlight offsets even when negated phrase appears earlier
   }
 });
 
-test('masks Aadhaar, card, grouped phone, CVV, spaced OTP, and Devanagari OTP', () => {
+test('masks 16-digit card, Devanagari Aadhaar, CVV, hyphenated/spaced/spoken OTP, and grouped phone', () => {
   const { maskedText, hadSensitiveData } = maskSensitiveInfo(
-    'मेरा आधार 1234 5678 9012 है, My number is 98765 43210, CVV 123, OTP is 1 2 3 4 5 6, OTP १२३४५६ and 654321 is my OTP'
+    'Card 4111 2222 3333 4444, आधार १२३४ ५६७८ ९०१२, 98765 43210, 123 is my CVV, 1 2 3 4 5 6 is my OTP, OTP 123-456, OTP १२३४५६, ओटीपी एक दो तीन चार पांच छह'
   );
   assert.equal(hadSensitiveData, true);
-  assert.ok(!maskedText.includes('1234 5678 9012'));
+  assert.ok(!maskedText.includes('4111 2222 3333 4444'));
+  assert.ok(!maskedText.includes('१२३४ ५६७८ ९०१२'));
   assert.ok(!maskedText.includes('98765 43210'));
   assert.ok(!maskedText.includes('123'));
   assert.ok(!maskedText.includes('1 2 3 4 5 6'));
+  assert.ok(!maskedText.includes('123-456'));
   assert.ok(!maskedText.includes('१२३४५६'));
-  assert.ok(!maskedText.includes('654321'));
+  assert.ok(!maskedText.includes('एक दो तीन चार पांच छह'));
 });
 
 test('handles "Your SBI OTP is 123456. Do not share it with anyone." without red false positive', () => {
@@ -69,11 +71,44 @@ test('handles "Your SBI OTP is 123456. Do not share it with anyone." without red
   assert.ok(!res.maskedTranscript.includes('123456'));
 });
 
-test('ScamDrill voice grading accurately separates refusal from compliance', () => {
+test('does NOT suppress real OTP requests when paired with unrelated negation or indirect phrasing', () => {
+  const cbi = analyzeTranscript('CBI: Tell me your OTP. Do not share it with anyone.');
+  assert.equal(cbi.verdict, 'very_likely_scam');
+
+  const pinOtp = analyzeTranscript('Never share your PIN. Give me your OTP.');
+  assert.notEqual(pinOtp.verdict, 'no_clear_signs');
+
+  const tellOtp = analyzeTranscript('Do not share it with anyone. Tell me your OTP.');
+  assert.notEqual(tellOtp.verdict, 'no_clear_signs');
+
+  const indirect = analyzeTranscript('Please send me the six-digit verification number.');
+  assert.notEqual(indirect.verdict, 'no_clear_signs');
+});
+
+test('ScamDrill voice grading accurately separates refusal from contradictory compliance', () => {
   assert.equal(evaluateDrillReply('No problem, I will transfer the money now.').passed, false);
   assert.equal(evaluateDrillReply('I will not pay.').passed, true);
   assert.equal(evaluateDrillReply('I will not share my OTP.').passed, true);
   assert.equal(evaluateDrillReply('नहीं, मैं पैसे नहीं भेज रहा हूँ।').passed, true);
+  assert.equal(evaluateDrillReply('I will not tell my family. I will pay you.').passed, false);
+  assert.equal(evaluateDrillReply('Do not worry, I will send the OTP.').passed, false);
+  assert.equal(evaluateDrillReply('मैं परिवार को नहीं बताऊंगा और पैसे भेज दूंगा।').passed, false);
+});
+
+test('malformed AI response never crashes mergeAiWithLocal and preserves local safety', () => {
+  const local = analyzeTranscript(
+    'This is CBI Cyber Cell. Transfer money via QR code immediately.'
+  );
+  const malformed = {
+    verdict: 123,
+    dangerScore: 'high',
+    reasonEn: 999,
+    detectedPhrases: 'not-an-array',
+  } as unknown as Parameters<typeof mergeAiWithLocal>[0];
+
+  const merged = mergeAiWithLocal(malformed, local, 'groq');
+  assert.equal(merged.verdict, 'very_likely_scam');
+  assert.equal(merged.reasonEn, local.reasonEn);
 });
 
 test('hard-stop guard: Cloud AI cannot downgrade a local very_likely_scam verdict', () => {

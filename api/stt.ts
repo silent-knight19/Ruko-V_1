@@ -34,6 +34,17 @@ export default async function handler(req: Request): Promise<Response> {
   if (!audio || !(audio instanceof Blob)) {
     return new Response(JSON.stringify({ error: 'audio blob is required' }), { status: 400 });
   }
+  if (
+    audio.type &&
+    !audio.type.startsWith('audio/') &&
+    !audio.type.startsWith('video/webm') &&
+    audio.type !== 'application/octet-stream'
+  ) {
+    return new Response(JSON.stringify({ error: 'Unsupported audio MIME type' }), {
+      status: 415,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
   if (audio.size > 4 * 1024 * 1024) {
     return new Response(JSON.stringify({ error: 'audio exceeds 4MB limit' }), {
       status: 413,

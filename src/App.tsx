@@ -28,7 +28,7 @@ import { TopBar } from './components/TopBar';
 import { VerdictAndActions } from './components/VerdictAndActions';
 import { DEMO_SCENARIOS } from './data/playbooks';
 import { analyzeWithAiBrain } from './engine/aiBrain';
-import { maskSensitiveInfo } from './engine/scamEngine';
+import { analyzeTranscript, maskSensitiveInfo } from './engine/scamEngine';
 import type {
   AnalysisResult,
   AppScreen,
@@ -185,18 +185,13 @@ export function App() {
             );
             setScreen('confirm');
           } else if (words >= 2) {
-            // Always confirm what was heard before running verdict analysis; never send raw PII to TTS
+            // Always confirm visually on screen; never transmit raw or partial transcript to TTS
             setRetryCount(0);
             setScreen('confirm');
-            const { maskedText: safeSpoken, hadSensitiveData: hasPii } = maskSensitiveInfo(cleaned);
             void speakText(
-              hasPii
-                ? lang === 'hi'
-                  ? 'मैंने आपकी बात सुन ली है। सुरक्षा के लिए निजी नंबर छुपा दिए गए हैं। क्या जानकारी सही है?'
-                  : 'I heard what you said. Private numbers were masked for your safety. Is this right?'
-                : lang === 'hi'
-                ? `मैंने सुना: ${safeSpoken}। क्या यह सही है?`
-                : `I heard: ${safeSpoken}. Is this right?`,
+              lang === 'hi'
+                ? 'मैंने आपकी बात सुन ली है। कृपया स्क्रीन पर जांचें — क्या यह सही है?'
+                : 'I heard what you said. Please check the screen — is this right?',
               lang
             );
           } else {
@@ -235,6 +230,52 @@ export function App() {
 
   const runAnalysis = async (inputText: string) => {
     const mySession = ++analysisSessionRef.current;
+    const localBaseline = analyzeTranscript(inputText);
+    const amountMatch = inputText.match(/(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d{1,2})?|\b[\d,]+\s*(?:रुपये|rupees)\b/i);
+    const upiMatch = inputText.match(/\b[a-zA-Z0-9._-]+@[a-zA-Z]{2,}\b/);
+    const buildEvidence = (res: AnalysisResult): EvidenceKitData => ({
+      ...EMPTY_EVIDENCE,
+      callTime: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+      claimedIdentity: res.playbookId ? res.playbookId.replace('_', ' ') : '',
+      amountLost: amountMatch ? amountMatch[0].trim() : '',
+      receivingUpiOrAccount: upiMatch ? upiMatch[0] : '',
+    });
+
+    const speakVerdict = (verdict: AnalysisResult['verdict']) => {
+      const msg =
+        verdict === 'very_likely_scam'
+          ? lang === 'hi'
+            ? 'रुको! यह बहुत ज़्यादा धोखा लग रहा है। अभी कॉल काटें और पैसे न भेजें।'
+            : 'Stop! This looks very likely to be a scam. Hang up and do not pay.'
+          : verdict === 'be_careful'
+          ? lang === 'hi'
+            ? 'सावधान रहें। इसमें संदिग्ध बातें हैं। परिवार से पूछे बिना कुछ न करें।'
+            : 'Be careful. Suspicious signs were found. Check with family first.'
+          : lang === 'hi'
+          ? 'कोई साफ संकेत नहीं मिला, पर यह सुरक्षा की गारंटी नहीं है। शक हो तो 1930 पर बात करें।'
+          : 'No clear signs found, but this is not a guarantee. If unsure, call 1930.';
+      void speakText(msg, lang);
+    };
+
+    // Instant safety-first display if local engine already detects a critical scam
+    if (localBaseline.verdict === 'very_likely_scam') {
+      setAnalysis({ ...localBaseline, aiSource: 'local' });
+      setChecksCount((c) => c + 1);
+      setScamsBlockedCount((c) => c + 1);
+      setEvidence(buildEvidence(localBaseline));
+      setScreen('verdict');
+      speakVerdict('very_likely_scam');
+      try {
+        const enriched = await analyzeWithAiBrain(inputText);
+        if (analysisSessionRef.current === mySession) {
+          setAnalysis(enriched);
+        }
+      } catch {
+        // Local critical verdict is already shown
+      }
+      return;
+    }
+
     setIsAnalyzing(true);
     try {
       const result = await analyzeWithAiBrain(inputText);
@@ -244,31 +285,9 @@ export function App() {
       if (result.verdict !== 'no_clear_signs') {
         setScamsBlockedCount((c) => c + 1);
       }
-      const amountMatch = inputText.match(/(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d{1,2})?|\b[\d,]+\s*(?:रुपये|rupees)\b/i);
-      const upiMatch = inputText.match(/\b[a-zA-Z0-9._-]+@[a-zA-Z]{2,}\b/);
-      setEvidence({
-        ...EMPTY_EVIDENCE,
-        callTime: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
-        claimedIdentity: result.playbookId ? result.playbookId.replace('_', ' ') : '',
-        amountLost: amountMatch ? amountMatch[0].trim() : '',
-        receivingUpiOrAccount: upiMatch ? upiMatch[0] : '',
-      });
+      setEvidence(buildEvidence(result));
       setScreen('verdict');
-
-      const spokenVerdict =
-        result.verdict === 'very_likely_scam'
-          ? lang === 'hi'
-            ? 'रुको! यह बहुत ज़्यादा धोखा लग रहा है। अभी कॉल काटें और पैसे न भेजें।'
-            : 'Stop! This looks very likely to be a scam. Hang up and do not pay.'
-          : result.verdict === 'be_careful'
-          ? lang === 'hi'
-            ? 'सावधान रहें। इसमें संदिग्ध बातें हैं। परिवार से पूछे बिना कुछ न करें।'
-            : 'Be careful. Suspicious signs were found. Check with family first.'
-          : lang === 'hi'
-          ? 'कोई साफ संकेत नहीं मिला, पर यह सुरक्षा की गारंटी नहीं है। शक हो तो 1930 पर बात करें।'
-          : 'No clear signs found, but this is not a guarantee. If unsure, call 1930.';
-
-      void speakText(spokenVerdict, lang);
+      speakVerdict(result.verdict);
     } finally {
       if (analysisSessionRef.current === mySession) {
         setIsAnalyzing(false);
@@ -366,8 +385,8 @@ export function App() {
                     </div>
                     <div className="mt-1 text-sm font-medium text-stone-200">
                       {lang === 'hi'
-                        ? 'स्पीकर ऑन करें — धोखा होते ही Ruko तुरंत रोकेगा'
-                        : 'Put call on speaker — Ruko alerts & interrupts live'}
+                        ? 'प्रायोगिक स्पीकरफोन मोड — दूसरे पास वाले फोन से सबसे अच्छा काम करता है'
+                        : 'Experimental speakerphone mode — works best with a nearby 2nd device'}
                     </div>
                   </div>
                 </div>

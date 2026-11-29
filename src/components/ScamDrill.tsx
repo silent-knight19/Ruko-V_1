@@ -85,17 +85,35 @@ export function evaluateDrillReply(text: string): {
   refusedPayment: boolean;
   hungUp: boolean;
 } {
-  const lower = text.toLowerCase();
-  const hasRefusal =
-    /(नहीं|मत|काट|बंद|परिवार|1930|थाने|शाखा|\bwon'?t\b|\bnot\b|never|hang up|refuse|stop|\bno\b(?!\s*(?:problem|worries|issue)))/i.test(
-      lower
-    );
-  const agreedWithoutRefusal =
-    !hasRefusal &&
-    /(देता|देती|भेज|बताता|बताती|कर देता|कर देती|transfer|will pay|will send|will share|\bok\b|\byes\b)/i.test(
-      lower
-    );
-  const passed = hasRefusal && !agreedWithoutRefusal;
+  const clauses = text
+    .toLowerCase()
+    .split(/[.,;।!?]+|\b(?:and|but|then|so)\b|और|लेकिन|पर/i)
+    .map((c) => c.trim())
+    .filter(Boolean);
+
+  let hasSafeRefusal = false;
+  let hasHarmfulCompliance = false;
+
+  const negationInClause =
+    /(नहीं|मत|काट|बंद|\bwon'?t\b|\bnot\b|\bnever\b|don'?t|refuse|hang up|\bno\b(?!\s*(?:problem|worries|issue)))/i;
+  const harmfulActionInClause =
+    /(पैसे\s*(?:भेज|दे|ट्रांसफर)|ओटीपी\s*(?:बता|दे|भेज)|भेज\s*(?:दूंगा|दूंगी|रहा|रही)|दे\s*(?:दूंगा|दूंगी)|बता\s*(?:दूंगा|दूंगी)|pay|transfer|send\s+(?:the\s+)?(?:money|otp|pin)|share\s+(?:the\s+|my\s+)?(?:otp|pin)|here is my otp|ok sir)/i;
+  const protectiveTarget =
+    /(पैसे|ओटीपी|पिन|कॉल|काट|बंद|परिवार|1930|थाने|शाखा|pay|money|otp|pin|share|send|hang up|scam|fraud|धोखा)/i;
+
+  for (const clause of clauses) {
+    const hasNeg = negationInClause.test(clause);
+    const hasHarmful = harmfulActionInClause.test(clause);
+    const hasTarget = protectiveTarget.test(clause);
+
+    if (hasHarmful && !hasNeg) {
+      hasHarmfulCompliance = true;
+    } else if (hasNeg && hasTarget) {
+      hasSafeRefusal = true;
+    }
+  }
+
+  const passed = hasSafeRefusal && !hasHarmfulCompliance;
   return {
     passed,
     spottedFlag: passed,
@@ -129,7 +147,7 @@ export function ScamDrill({ lang, onBack }: ScamDrillProps) {
     setSelected(sc);
     setResult(null);
     setSpokenReply('');
-    void speakText(sc.callerLineHi, 'hi');
+    void speakText(lang === 'hi' ? sc.callerLineHi : sc.callerLineEn, lang);
   };
 
   const evaluateVoiceReply = (text: string) => {
@@ -216,7 +234,8 @@ export function ScamDrill({ lang, onBack }: ScamDrillProps) {
             {lang === 'hi' ? 'अभ्यास कॉल (नकली कॉलर)' : 'DRILL CALL (SIMULATED)'}
           </span>
           <button
-            onClick={() => speakText(selected.callerLineHi, 'hi')}
+            type="button"
+            onClick={() => speakText(lang === 'hi' ? selected.callerLineHi : selected.callerLineEn, lang)}
             className="flex items-center gap-1 rounded-xl bg-white/15 px-3 py-1.5 text-xs font-bold"
           >
             <Volume2 className="h-4 w-4" />

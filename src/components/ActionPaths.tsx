@@ -223,7 +223,13 @@ export function ActionPaths({
             {buildFamilyMessage()}
           </div>
 
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <p className="text-xs font-semibold text-stone-600">
+          {lang === 'hi'
+            ? 'पहले से भरी राशि या समय केवल सुझाव हैं — 1930 पर बताने से पहले सही विवरण जांच लें।'
+            : 'Pre-filled values are suggestions from the transcript — please verify exact loss and time before reporting.'}
+        </p>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <a
               href={whatsappUrl}
               target="_blank"
@@ -430,6 +436,12 @@ export function ActionPaths({
             </button>
           </div>
         </div>
+
+        <p className="text-xs font-semibold text-stone-600">
+          {lang === 'hi'
+            ? 'पहले से भरी राशि या समय केवल सुझाव हैं — 1930 पर बताने से पहले सही विवरण जांच लें।'
+            : 'Pre-filled values are suggestions from the transcript — please verify exact loss and time before reporting.'}
+        </p>
 
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <input

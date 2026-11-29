@@ -115,6 +115,7 @@ export class VoiceListener {
   private active = false;
   private aborted = false;
   private endFired = false;
+  private sessionId = 0;
   private currentCallbacks: SttCallbacks | null = null;
 
   start(
@@ -140,6 +141,7 @@ export class VoiceListener {
     // Abort any previous session silently before starting a new one
     this.abort();
 
+    const mySession = ++this.sessionId;
     this.active = true;
     this.aborted = false;
     this.endFired = false;
@@ -148,8 +150,10 @@ export class VoiceListener {
     const autoRestart = Boolean(options.autoRestart);
     let accumulatedFinal = '';
 
+    const isStale = () => mySession !== this.sessionId || this.aborted;
+
     const triggerFinish = () => {
-      if (!this.active) return;
+      if (!this.active || isStale()) return;
       this.active = false;
       this.clearTimers();
       try {
@@ -159,7 +163,7 @@ export class VoiceListener {
       }
       // Guarantee onEnd fires even if browser delays or skips onend
       window.setTimeout(() => {
-        if (!this.endFired && !this.aborted) {
+        if (!this.endFired && !isStale()) {
           this.endFired = true;
           this.currentCallbacks?.onEnd();
         }
@@ -167,7 +171,7 @@ export class VoiceListener {
     };
 
     const resetSilenceTimer = (ms: number) => {
-      if (autoRestart || ms <= 0) return;
+      if (autoRestart || ms <= 0 || isStale()) return;
       if (this.silenceTimer) window.clearTimeout(this.silenceTimer);
       this.silenceTimer = window.setTimeout(() => {
         triggerFinish();
@@ -175,17 +179,17 @@ export class VoiceListener {
     };
 
     const scheduleRestart = () => {
-      if (!this.active || this.aborted || !autoRestart) return;
+      if (!this.active || isStale() || !autoRestart) return;
       if (this.restartTimer) window.clearTimeout(this.restartTimer);
       this.restartTimer = window.setTimeout(() => {
-        if (this.active && !this.aborted) {
+        if (this.active && !isStale()) {
           bootRecognition();
         }
       }, 250);
     };
 
     const bootRecognition = () => {
-      if (!this.active || this.aborted) return;
+      if (!this.active || isStale()) return;
 
       const rec = new Ctor();
       rec.lang = options.lang ?? 'hi-IN';
@@ -194,7 +198,7 @@ export class VoiceListener {
       rec.maxAlternatives = 1;
 
       rec.onresult = (event) => {
-        if (!this.active || this.aborted) return;
+        if (!this.active || isStale()) return;
         resetSilenceTimer(options.silenceMs ?? 1500);
 
         let interim = '';
@@ -212,7 +216,7 @@ export class VoiceListener {
       };
 
       rec.onerror = (event) => {
-        if (this.aborted || this.endFired) return;
+        if (isStale() || this.endFired) return;
 
         // In live continuous mode, ignore transient no-speech/aborted and keep listening
         if (autoRestart && (event.error === 'no-speech' || event.error === 'aborted')) {
@@ -236,7 +240,7 @@ export class VoiceListener {
       };
 
       rec.onend = () => {
-        if (this.aborted || this.endFired) return;
+        if (isStale() || this.endFired) return;
         if (autoRestart && this.active) {
           scheduleRestart();
           return;
@@ -278,15 +282,18 @@ export class VoiceListener {
     callbacks: SttCallbacks
   ): boolean {
     this.abort();
+    const mySession = ++this.sessionId;
     this.active = true;
     this.aborted = false;
     this.endFired = false;
     this.currentCallbacks = callbacks;
 
+    const isStale = () => mySession !== this.sessionId || this.aborted;
+
     void navigator.mediaDevices
       .getUserMedia({ audio: true })
       .then((stream) => {
-        if (this.aborted || !this.active) {
+        if (isStale() || !this.active) {
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
@@ -301,21 +308,21 @@ export class VoiceListener {
 
         recorder.onstop = async () => {
           stream.getTracks().forEach((t) => t.stop());
-          this.mediaStream = null;
-          this.mediaRecorder = null;
-          if (this.aborted || this.endFired) return;
+          if (this.mediaStream === stream) this.mediaStream = null;
+          if (this.mediaRecorder === recorder) this.mediaRecorder = null;
+          if (isStale() || this.endFired) return;
 
           try {
             const audioBlob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
             const text = await transcribeViaWhisper(audioBlob, options.lang ?? 'hi');
-            if (!this.aborted && !this.endFired) {
+            if (!isStale() && !this.endFired) {
               if (text) callbacks.onTranscript(text, true);
               this.endFired = true;
               this.active = false;
               callbacks.onEnd();
             }
           } catch {
-            if (!this.aborted && !this.endFired) {
+            if (!isStale() && !this.endFired) {
               this.endFired = true;
               this.active = false;
               callbacks.onError('network');
@@ -325,11 +332,11 @@ export class VoiceListener {
 
         recorder.start();
         this.maxTimer = window.setTimeout(() => {
-          this.stop();
+          if (!isStale()) this.stop();
         }, options.maxMs ?? 8000);
       })
       .catch(() => {
-        if (!this.aborted && !this.endFired) {
+        if (!isStale() && !this.endFired) {
           this.active = false;
           this.endFired = true;
           callbacks.onError('mic_blocked');
@@ -370,6 +377,7 @@ export class VoiceListener {
 
   /** Immediately cancels listening without firing onEnd (used on unmount / Clear / Back). */
   abort() {
+    this.sessionId += 1;
     this.aborted = true;
     this.active = false;
     this.clearTimers();

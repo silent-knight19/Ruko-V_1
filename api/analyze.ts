@@ -38,12 +38,16 @@ export default async function handler(req: Request): Promise<Response> {
   const limited = checkRateLimit(req, 30);
   if (limited) return limited;
 
-  let body: { maskedText?: string; provider?: string };
+  let parsed: unknown;
   try {
-    body = (await req.json()) as { maskedText?: string; provider?: string };
+    parsed = await req.json();
   } catch {
     return new Response(JSON.stringify({ error: 'Invalid JSON body' }), { status: 400 });
   }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return new Response(JSON.stringify({ error: 'Expected JSON object body' }), { status: 400 });
+  }
+  const body = parsed as { maskedText?: unknown; provider?: unknown };
 
   const maskedText = typeof body.maskedText === 'string' ? body.maskedText.trim() : '';
   if (!maskedText) {

@@ -21,7 +21,8 @@ let speechSeqId = 0;
 type Listener = (status: TtsStatus) => void;
 const listeners = new Set<Listener>();
 
-const hasDeepgramKey = () => Boolean(import.meta.env.VITE_DEEPGRAM_API_KEY?.trim());
+const hasDeepgramKey = () =>
+  import.meta.env.DEV && Boolean(import.meta.env.VITE_DEEPGRAM_API_KEY?.trim());
 const getConfiguredDeepgramModel = () =>
   import.meta.env.VITE_DEEPGRAM_MODEL?.trim() || 'flux-anjali-hi';
 

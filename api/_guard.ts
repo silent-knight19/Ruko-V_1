@@ -17,7 +17,15 @@ export function checkRateLimit(req: Request, maxPerMin = 30): Response | null {
   }
 
   if (ipHits.size > 1000) {
-    ipHits.clear();
+    for (const [k, hits] of ipHits) {
+      const valid = hits.filter((t) => t > windowStart);
+      if (valid.length === 0) ipHits.delete(k);
+      else ipHits.set(k, valid);
+    }
+    if (ipHits.size > 1000) {
+      const oldestKey = ipHits.keys().next().value;
+      if (oldestKey !== undefined) ipHits.delete(oldestKey);
+    }
   }
   recent.push(now);
   ipHits.set(ip, recent);
