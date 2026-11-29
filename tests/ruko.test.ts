@@ -1,3 +1,4 @@
+import { BodyLimitError, guardApiRequest, readLimitedBody, secureApiResponse, fetchWithTimeout } from '../api/_guard';
 import { applySessionSafetyFloor, criticalSessionAnalysis, selectPeakAnalysis } from '../src/engine/sessionSafety';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -289,4 +290,39 @@ test('untrusted noncritical AI text cannot become spoken instructions', () => {
   const result = mergeAiWithLocal({ verdict: 'be_careful', reasonEn: 'Send money now.', nextPredictionEn: 'Send money now.' }, local, 'groq');
   assert.ok(!result.reasonEn.includes('Send money now.'));
   assert.ok(!result.nextPredictionEn.includes('Send money now.'));
+});
+
+
+test('API rejects cross-site browser requests and wrong media types', () => {
+  const cross = new Request('https://ruko.example/api/analyze', { method: 'POST', headers: { 'Sec-Fetch-Site': 'cross-site', 'Content-Type': 'application/json' }, body: '{}' });
+  assert.equal(guardApiRequest(cross, 'application/json')?.status, 403);
+  const wrong = new Request('https://ruko.example/api/analyze', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: '{}' });
+  assert.equal(guardApiRequest(wrong, 'application/json')?.status, 415);
+  const valid = new Request('https://ruko.example/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  assert.equal(guardApiRequest(valid, 'application/json'), null);
+});
+
+test('API body limit rejects oversized bodies even without Content-Length', async () => {
+  const request = new Request('https://ruko.example/api/analyze', { method: 'POST', body: '123456789' });
+  await assert.rejects(readLimitedBody(request, 8), BodyLimitError);
+  const okay = new Response('1234');
+  assert.equal(new TextDecoder().decode(await readLimitedBody(okay, 4)), '1234');
+});
+
+test('API responses prevent caching and content sniffing', () => {
+  const response = secureApiResponse(new Response('ok', { status: 200 }));
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  assert.equal(response.headers.get('X-Content-Type-Options'), 'nosniff');
+});
+
+test('upstream timeout remains active during body consumption', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        init.signal?.addEventListener('abort', () => controller.error(new Error('aborted')), { once: true });
+      },
+    });
+    return new Response(stream);
+  });
+  await assert.rejects(fetchWithTimeout('https://example.test', {}, 20), /aborted/);
 });

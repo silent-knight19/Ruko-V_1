@@ -1,10 +1,10 @@
-import { checkRateLimit, fetchWithTimeout } from './_guard';
+import { checkRateLimit, fetchWithTimeout, guardApiRequest, readLimitedBody, BodyLimitError, jsonError, secureApiResponse } from './_guard';
 
 export const config = {
   runtime: 'edge',
 };
 
-export default async function handler(req: Request): Promise<Response> {
+async function handle(req: Request): Promise<Response> {
   if (req.method !== 'POST') {
     return new Response(JSON.stringify({ error: 'Method not allowed' }), {
       status: 405,
@@ -12,6 +12,8 @@ export default async function handler(req: Request): Promise<Response> {
     });
   }
 
+  const invalid = guardApiRequest(req, 'multipart/form-data');
+  if (invalid) return invalid;
   const limited = checkRateLimit(req, 20);
   if (limited) return limited;
 
@@ -25,13 +27,14 @@ export default async function handler(req: Request): Promise<Response> {
 
   let incoming: FormData;
   try {
-    incoming = await req.formData();
-  } catch {
-    return new Response(JSON.stringify({ error: 'Expected multipart form-data' }), { status: 400 });
+    const bytes = await readLimitedBody(req, 4 * 1024 * 1024 + 32 * 1024);
+    incoming = await new Response(bytes, { headers: { 'Content-Type': req.headers.get('Content-Type')! } }).formData();
+  } catch (error) {
+    return error instanceof BodyLimitError ? jsonError('Audio request too large', 413) : jsonError('Expected multipart form-data', 400);
   }
 
   const audio = incoming.get('audio');
-  if (!audio || !(audio instanceof Blob)) {
+  if (!audio || !(audio instanceof Blob) || audio.size === 0) {
     return new Response(JSON.stringify({ error: 'audio blob is required' }), { status: 400 });
   }
   if (
@@ -57,8 +60,8 @@ export default async function handler(req: Request): Promise<Response> {
   forward.append('file', audio, `speech.${ext}`);
   forward.append('model', 'whisper-large-v3-turbo');
   const lang = incoming.get('lang');
-  if (typeof lang === 'string' && lang.trim()) {
-    forward.append('language', lang.trim().slice(0, 2));
+  if (typeof lang === 'string' && /^(hi|en)(?:-IN)?$/i.test(lang.trim())) {
+    forward.append('language', lang.trim().slice(0, 2).toLowerCase());
   }
 
   const res = await fetchWithTimeout('https://api.groq.com/openai/v1/audio/transcriptions', {
@@ -77,7 +80,7 @@ export default async function handler(req: Request): Promise<Response> {
   }
 
   const data = (await res.json()) as { text?: string };
-  return new Response(JSON.stringify({ text: data.text?.trim() || '' }), {
+  return new Response(JSON.stringify({ text: typeof data.text === 'string' ? data.text.trim() : '' }), {
     status: 200,
     headers: { 'Content-Type': 'application/json' },
   });

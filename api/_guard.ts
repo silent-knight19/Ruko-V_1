@@ -32,6 +32,70 @@ export function checkRateLimit(req: Request, maxPerMin = 30): Response | null {
   return null;
 }
 
+export class BodyLimitError extends Error {}
+
+export function jsonError(message: string, status: number): Response {
+  return new Response(JSON.stringify({ error: message }), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+export function secureApiResponse(response: Response): Response {
+  const headers = new Headers(response.headers);
+  headers.set('Cache-Control', 'no-store');
+  headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('Referrer-Policy', 'no-referrer');
+  return new Response(response.body, { status: response.status, headers });
+}
+
+// This protects against cross-site browser submissions, not direct API abuse.
+export function guardApiRequest(req: Request, expectedType: string): Response | null {
+  if (req.headers.get('sec-fetch-site') === 'cross-site') {
+    return jsonError('Cross-site requests are not accepted', 403);
+  }
+  const type = req.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  if (type !== expectedType) return jsonError('Unsupported content type', 415);
+  return null;
+}
+
+export async function readLimitedBody(
+  message: Request | Response,
+  maxBytes: number
+): Promise<Uint8Array> {
+  const declared = message.headers.get('content-length');
+  if (declared && Number(declared) > maxBytes) throw new BodyLimitError('Body too large');
+  if (!message.body) return new Uint8Array(0);
+  const reader = message.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        void reader.cancel().catch(() => {});
+        throw new BodyLimitError('Body too large');
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+export async function readLimitedJson(req: Request, maxBytes: number): Promise<unknown> {
+  return JSON.parse(new TextDecoder().decode(await readLimitedBody(req, maxBytes)));
+}
+
 export async function fetchWithTimeout(
   url: string,
   init: RequestInit,
@@ -40,7 +104,14 @@ export async function fetchWithTimeout(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    const upstream = await fetch(url, { ...init, signal: controller.signal });
+    // Keep the timeout active until the entire upstream body has been consumed.
+    // All existing clients buffer the response before use, including TTS.
+    const bytes = await readLimitedBody(upstream, 8 * 1024 * 1024);
+    const headers = new Headers();
+    const type = upstream.headers.get('Content-Type');
+    if (type) headers.set('Content-Type', type);
+    return new Response(bytes.byteLength ? bytes : null, { status: upstream.status, headers });
   } finally {
     clearTimeout(timer);
   }

@@ -1,4 +1,4 @@
-import { checkRateLimit, fetchWithTimeout } from './_guard';
+import { checkRateLimit, fetchWithTimeout, guardApiRequest, readLimitedJson, BodyLimitError, jsonError, secureApiResponse } from './_guard';
 import { maskSensitiveInfo } from '../src/engine/scamEngine';
 
 export const config = {
@@ -28,7 +28,7 @@ function extractJson(raw: string): unknown {
   return JSON.parse(fenced ? fenced[1].trim() : trimmed);
 }
 
-export default async function handler(req: Request): Promise<Response> {
+async function handle(req: Request): Promise<Response> {
   if (req.method !== 'POST') {
     return new Response(JSON.stringify({ error: 'Method not allowed' }), {
       status: 405,
@@ -36,14 +36,16 @@ export default async function handler(req: Request): Promise<Response> {
     });
   }
 
+  const invalid = guardApiRequest(req, 'application/json');
+  if (invalid) return invalid;
   const limited = checkRateLimit(req, 30);
   if (limited) return limited;
 
   let parsed: unknown;
   try {
-    parsed = await req.json();
-  } catch {
-    return new Response(JSON.stringify({ error: 'Invalid JSON body' }), { status: 400 });
+    parsed = await readLimitedJson(req, 64 * 1024);
+  } catch (error) {
+    return error instanceof BodyLimitError ? jsonError('Request body too large', 413) : jsonError('Invalid JSON body', 400);
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return new Response(JSON.stringify({ error: 'Expected JSON object body' }), { status: 400 });
@@ -101,8 +103,8 @@ export default async function handler(req: Request): Promise<Response> {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       });
-    } catch (err) {
-      errors.push(err instanceof Error ? err.message : 'Groq failed');
+    } catch {
+      errors.push('Groq failed');
     }
   }
 
@@ -139,8 +141,8 @@ export default async function handler(req: Request): Promise<Response> {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       });
-    } catch (err) {
-      errors.push(err instanceof Error ? err.message : 'Gemini failed');
+    } catch {
+      errors.push('Gemini failed');
     }
   }
 

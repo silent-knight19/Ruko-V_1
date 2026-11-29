@@ -1,10 +1,11 @@
-import { checkRateLimit, fetchWithTimeout } from './_guard';
+import { maskSensitiveInfo } from '../src/engine/scamEngine';
+import { checkRateLimit, fetchWithTimeout, guardApiRequest, readLimitedJson, BodyLimitError, jsonError, secureApiResponse } from './_guard';
 
 export const config = {
   runtime: 'edge',
 };
 
-export default async function handler(req: Request): Promise<Response> {
+async function handle(req: Request): Promise<Response> {
   if (req.method !== 'POST') {
     return new Response(JSON.stringify({ error: 'Method not allowed' }), {
       status: 405,
@@ -12,6 +13,8 @@ export default async function handler(req: Request): Promise<Response> {
     });
   }
 
+  const invalid = guardApiRequest(req, 'application/json');
+  if (invalid) return invalid;
   const limited = checkRateLimit(req, 40);
   if (limited) return limited;
 
@@ -25,9 +28,9 @@ export default async function handler(req: Request): Promise<Response> {
 
   let parsed: unknown;
   try {
-    parsed = await req.json();
-  } catch {
-    return new Response(JSON.stringify({ error: 'Invalid JSON body' }), { status: 400 });
+    parsed = await readLimitedJson(req, 12 * 1024);
+  } catch (error) {
+    return error instanceof BodyLimitError ? jsonError('Request body too large', 413) : jsonError('Invalid JSON body', 400);
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return new Response(JSON.stringify({ error: 'Expected JSON object body' }), { status: 400 });
@@ -62,7 +65,7 @@ export default async function handler(req: Request): Promise<Response> {
       Authorization: `Token ${apiKey}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ text: maskSensitiveInfo(text).maskedText }),
   }, 7000);
 
   if (!dgRes.ok) {
