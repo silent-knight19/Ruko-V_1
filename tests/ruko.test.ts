@@ -95,20 +95,61 @@ test('ScamDrill voice grading accurately separates refusal from contradictory co
   assert.equal(evaluateDrillReply('मैं परिवार को नहीं बताऊंगा और पैसे भेज दूंगा।').passed, false);
 });
 
-test('malformed AI response never crashes mergeAiWithLocal and preserves local safety', () => {
+test('masks spoken English/Hindi OTPs (before & after), PAN, and UPI IDs', () => {
+  const res1 = maskSensitiveInfo('My OTP is one two three four five six');
+  assert.equal(res1.hadSensitiveData, true);
+  assert.ok(!res1.maskedText.includes('one two three four five six'));
+
+  const res2 = maskSensitiveInfo('one two three four five six is my OTP');
+  assert.equal(res2.hadSensitiveData, true);
+  assert.ok(!res2.maskedText.includes('one two three four five six'));
+
+  const res3 = maskSensitiveInfo('PAN ABCDE1234F and UPI demo@upi');
+  assert.equal(res3.hadSensitiveData, true);
+  assert.ok(!res3.maskedText.includes('ABCDE1234F'));
+  assert.ok(!res3.maskedText.includes('demo@upi'));
+});
+
+test('does not false-positive red on passive bank credits or crime news', () => {
+  assert.notEqual(
+    analyzeTranscript('SBI refund has been credited to your account.').verdict,
+    'very_likely_scam'
+  );
+  assert.notEqual(
+    analyzeTranscript('HDFC transfer completed successfully.').verdict,
+    'very_likely_scam'
+  );
+  assert.notEqual(
+    analyzeTranscript('Police arrested criminals involved in money laundering.').verdict,
+    'very_likely_scam'
+  );
+  assert.equal(analyzeTranscript('Give me your OTP.').verdict, 'be_careful');
+});
+
+test('ScamDrill rejects unsafe negations of protective actions', () => {
+  assert.equal(
+    evaluateDrillReply('I will not call my family because I will pay you.').passed,
+    false
+  );
+  assert.equal(evaluateDrillReply('Do not hang up.').passed, false);
+  assert.equal(evaluateDrillReply('I will not hang up.').passed, false);
+});
+
+test('critical local red verdict keeps deterministic safety instructions even if AI returns misleading reason', () => {
   const local = analyzeTranscript(
     'This is CBI Cyber Cell. Transfer money via QR code immediately.'
   );
-  const malformed = {
-    verdict: 123,
-    dangerScore: 'high',
-    reasonEn: 999,
-    detectedPhrases: 'not-an-array',
-  } as unknown as Parameters<typeof mergeAiWithLocal>[0];
-
-  const merged = mergeAiWithLocal(malformed, local, 'groq');
-  assert.equal(merged.verdict, 'very_likely_scam');
+  const merged = mergeAiWithLocal(
+    {
+      verdict: 'very_likely_scam',
+      reasonEn: 'Please pay immediately to resolve this.',
+      reasonHi: 'कृपया तुरंत पैसे भेजें।',
+    },
+    local,
+    'groq'
+  );
   assert.equal(merged.reasonEn, local.reasonEn);
+  assert.equal(merged.reasonHi, local.reasonHi);
 });
 
 test('hard-stop guard: Cloud AI cannot downgrade a local very_likely_scam verdict', () => {

@@ -4,6 +4,7 @@ node_modules/
 # Build outputs & caches
 dist/
 dist-ssr/
+dist-test/
 .vercel/
 *.local
 *.tsbuildinfo

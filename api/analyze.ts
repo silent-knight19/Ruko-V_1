@@ -27,6 +27,15 @@ function extractJson(raw: string): unknown {
   return JSON.parse(fenced ? fenced[1].trim() : trimmed);
 }
 
+function sanitizeServerPii(text: string): string {
+  return text
+    .replace(/(?<![0-9०-९])([0-9०-९]{4}[\s-]?[0-9०-९]{4}[\s-]?[0-9०-९]{4}[\s-]?[0-9०-९]{4})(?![0-9०-९])/g, '[CARD-MASKED]')
+    .replace(/(?<![0-9०-९])([0-9०-९]{4}[\s-]?[0-9०-९]{4}[\s-]?[0-9०-९]{4})(?![0-9०-९])/g, '[XXXX-XXXX-XXXX]')
+    .replace(/(?<![0-9०-९])([6-9६-९][0-9०-९]{4}[\s-]?[0-9०-९]{5})(?![0-9०-९])/g, '[PHONE-MASKED]')
+    .replace(/\b[A-Z]{5}\d{4}[A-Z]\b/g, '[PAN-MASKED]')
+    .replace(/\b[a-zA-Z0-9._-]+@[a-zA-Z]{2,}\b/g, '[UPI-MASKED]');
+}
+
 export default async function handler(req: Request): Promise<Response> {
   if (req.method !== 'POST') {
     return new Response(JSON.stringify({ error: 'Method not allowed' }), {
@@ -49,16 +58,17 @@ export default async function handler(req: Request): Promise<Response> {
   }
   const body = parsed as { maskedText?: unknown; provider?: unknown };
 
-  const maskedText = typeof body.maskedText === 'string' ? body.maskedText.trim() : '';
-  if (!maskedText) {
+  const rawMaskedText = typeof body.maskedText === 'string' ? body.maskedText.trim() : '';
+  if (!rawMaskedText) {
     return new Response(JSON.stringify({ error: 'maskedText is required' }), { status: 400 });
   }
-  if (maskedText.length > 4000) {
+  if (rawMaskedText.length > 4000) {
     return new Response(JSON.stringify({ error: 'Transcript exceeds 4000 character limit' }), {
       status: 413,
       headers: { 'Content-Type': 'application/json' },
     });
   }
+  const maskedText = sanitizeServerPii(rawMaskedText);
 
   const provider =
     body.provider === 'groq' || body.provider === 'gemini' || body.provider === 'auto'

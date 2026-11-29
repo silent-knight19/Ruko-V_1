@@ -359,6 +359,7 @@ export class VoiceListener {
       return;
     }
     if (this.active) {
+      const stopSession = this.sessionId;
       this.active = false;
       try {
         this.recognition?.stop();
@@ -366,7 +367,7 @@ export class VoiceListener {
         // Ignore stop errors
       }
       window.setTimeout(() => {
-        if (!this.endFired && !this.aborted) {
+        if (stopSession === this.sessionId && !this.endFired && !this.aborted) {
           this.endFired = true;
           this.currentCallbacks?.onEnd();
         }

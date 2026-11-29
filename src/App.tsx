@@ -758,6 +758,11 @@ export function App() {
               }
               className="w-full rounded-2xl border-2 border-stone-300 p-4 text-lg font-medium text-stone-900 focus:border-red-600 focus:outline-none"
             />
+            <p className="text-xs font-bold text-stone-600">
+              {lang === 'hi'
+                ? 'कृपया अपना असली OTP, PIN या पासवर्ड न बोलें और न ही यहाँ लिखें।'
+                : 'Please do not speak or enter your real OTP, PIN, or password.'}
+            </p>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <button

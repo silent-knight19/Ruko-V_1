@@ -274,15 +274,21 @@ export function mergeAiWithLocal(
     categoriesPresent:
       categoriesPresent.length > 0 ? categoriesPresent : localBaseline.categoriesPresent,
     reasonHi:
-      verdict === 'very_likely_scam' && ai.verdict !== 'very_likely_scam'
+      localBaseline.verdict === 'very_likely_scam'
         ? localBaseline.reasonHi
         : ai.reasonHi?.trim() || localBaseline.reasonHi,
     reasonEn:
-      verdict === 'very_likely_scam' && ai.verdict !== 'very_likely_scam'
+      localBaseline.verdict === 'very_likely_scam'
         ? localBaseline.reasonEn
         : ai.reasonEn?.trim() || localBaseline.reasonEn,
-    nextPredictionHi: ai.nextPredictionHi?.trim() || localBaseline.nextPredictionHi,
-    nextPredictionEn: ai.nextPredictionEn?.trim() || localBaseline.nextPredictionEn,
+    nextPredictionHi:
+      verdict === 'very_likely_scam'
+        ? localBaseline.nextPredictionHi
+        : ai.nextPredictionHi?.trim() || localBaseline.nextPredictionHi,
+    nextPredictionEn:
+      verdict === 'very_likely_scam'
+        ? localBaseline.nextPredictionEn
+        : ai.nextPredictionEn?.trim() || localBaseline.nextPredictionEn,
     aiSource: source,
   };
 }
@@ -437,8 +443,10 @@ export async function analyzeWithAiBrain(rawText: string): Promise<AnalysisResul
     if (proxyRes) {
       try {
         const merged = mergeAiWithLocal(proxyRes.data, localBaseline, proxyRes.source);
-        currentStatus.lastUsedEngine = proxyRes.source;
-        currentStatus.lastLatencyMs = Math.round(performance.now() - startedAt);
+        if (activeAnalysisSeq === reqSeq) {
+          currentStatus.lastUsedEngine = proxyRes.source;
+          currentStatus.lastLatencyMs = Math.round(performance.now() - startedAt);
+        }
         return merged;
       } catch (err) {
         errors.push(err instanceof Error ? err.message : 'Invalid proxy response');
@@ -484,10 +492,12 @@ export async function analyzeWithAiBrain(rawText: string): Promise<AnalysisResul
       }
     }
 
-    currentStatus.lastUsedEngine = 'local';
-    currentStatus.lastLatencyMs = Math.round(performance.now() - startedAt);
-    if (errors.length > 0) {
-      currentStatus.lastError = errors.join(' → ');
+    if (activeAnalysisSeq === reqSeq) {
+      currentStatus.lastUsedEngine = 'local';
+      currentStatus.lastLatencyMs = Math.round(performance.now() - startedAt);
+      if (errors.length > 0) {
+        currentStatus.lastError = errors.join(' → ');
+      }
     }
     return localBaseline;
   } finally {

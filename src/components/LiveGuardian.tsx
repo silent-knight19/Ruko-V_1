@@ -39,6 +39,8 @@ export function LiveGuardian({
   const simTimerRef = useRef<number | null>(null);
   const aiDebounceRef = useRef<number | null>(null);
   const aiRequestIdRef = useRef(0);
+  const cloudChecksRef = useRef(0);
+  const suppressMicUntilRef = useRef(0);
 
   const localAnalysis = analyzeTranscript(transcript);
   // Prefer AI analysis when available and never downgrade a local critical red alert
@@ -57,21 +59,24 @@ export function LiveGuardian({
   const dangerPct = analysis.dangerScore;
   const isRedAlert = analysis.verdict === 'very_likely_scam' || dangerPct >= 65;
 
-  // Debounced live AI analysis as transcript grows during active mic/sim call
+  // Debounced live AI analysis on a bounded rolling window (max 8 cloud checks/session)
   useEffect(() => {
     const trimmed = transcript.trim();
     const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
-    if (!trimmed || wordCount < 4) {
+    if (!trimmed || wordCount < 4 || cloudChecksRef.current >= 8) {
       return;
     }
 
+    const boundedWindow = trimmed.slice(-1800);
     if (aiDebounceRef.current) window.clearTimeout(aiDebounceRef.current);
     const reqId = ++aiRequestIdRef.current;
 
     aiDebounceRef.current = window.setTimeout(async () => {
+      if (cloudChecksRef.current >= 8) return;
+      cloudChecksRef.current += 1;
       setIsAiChecking(true);
       try {
-        const res = await analyzeWithAiBrain(trimmed);
+        const res = await analyzeWithAiBrain(boundedWindow);
         if (aiRequestIdRef.current === reqId) {
           setAiAnalysis(res);
         }
@@ -91,6 +96,7 @@ export function LiveGuardian({
   useEffect(() => {
     if (isRedAlert && !alertFired && mode !== 'idle') {
       setAlertFired(true);
+      suppressMicUntilRef.current = Date.now() + 4000;
       triggerEmergencyAlert();
       void speakText(
         lang === 'hi'
@@ -123,6 +129,8 @@ export function LiveGuardian({
     setErrorMsg(null);
     setAlertFired(false);
     setAiAnalysis(null);
+    cloudChecksRef.current = 0;
+    suppressMicUntilRef.current = 0;
     setTranscript('');
     setMode('mic');
 
@@ -133,6 +141,7 @@ export function LiveGuardian({
       { lang: lang === 'hi' ? 'hi-IN' : 'en-IN', continuous: true, autoRestart: true },
       {
         onTranscript: (text) => {
+          if (Date.now() < suppressMicUntilRef.current) return;
           setTranscript(text);
         },
         onEnd: () => {
@@ -308,10 +317,11 @@ export function LiveGuardian({
           </span>
           {mode !== 'idle' && (
             <button
+              type="button"
               onClick={stopLive}
-              className="flex items-center gap-1 rounded-lg bg-stone-900 px-3 py-1 text-white"
+              className="flex min-h-[48px] items-center gap-1.5 rounded-xl bg-stone-900 px-4 py-2 text-sm font-bold text-white"
             >
-              <Square className="h-3 w-3" />
+              <Square className="h-3.5 w-3.5" aria-hidden="true" />
               {lang === 'hi' ? 'रोकें' : 'Stop'}
             </button>
           )}

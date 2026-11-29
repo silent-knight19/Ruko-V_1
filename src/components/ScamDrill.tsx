@@ -87,7 +87,7 @@ export function evaluateDrillReply(text: string): {
 } {
   const clauses = text
     .toLowerCase()
-    .split(/[.,;।!?]+|\b(?:and|but|then|so)\b|और|लेकिन|पर/i)
+    .split(/[.,;।!?]+|\b(?:and|but|then|so|because)\b|और|लेकिन|पर|क्योंकि/i)
     .map((c) => c.trim())
     .filter(Boolean);
 
@@ -95,20 +95,21 @@ export function evaluateDrillReply(text: string): {
   let hasHarmfulCompliance = false;
 
   const negationInClause =
-    /(नहीं|मत|काट|बंद|\bwon'?t\b|\bnot\b|\bnever\b|don'?t|refuse|hang up|\bno\b(?!\s*(?:problem|worries|issue)))/i;
-  const harmfulActionInClause =
+    /(नहीं|मत|\bwon'?t\b|\bnot\b|\bnever\b|don'?t|refuse|\bno\b(?!\s*(?:problem|worries|issue)))/i;
+  const riskyActionInClause =
     /(पैसे\s*(?:भेज|दे|ट्रांसफर)|ओटीपी\s*(?:बता|दे|भेज)|भेज\s*(?:दूंगा|दूंगी|रहा|रही)|दे\s*(?:दूंगा|दूंगी)|बता\s*(?:दूंगा|दूंगी)|pay|transfer|send\s+(?:the\s+)?(?:money|otp|pin)|share\s+(?:the\s+|my\s+)?(?:otp|pin)|here is my otp|ok sir)/i;
-  const protectiveTarget =
-    /(पैसे|ओटीपी|पिन|कॉल|काट|बंद|परिवार|1930|थाने|शाखा|pay|money|otp|pin|share|send|hang up|scam|fraud|धोखा)/i;
+  const protectiveActionInClause =
+    /(कॉल\s*काट|काट\s*(?:रहा|रही|दूंगा)|परिवार|1930|थाने|शाखा|hang up|call\s+(?:my\s+)?family|tell\s+(?:my\s+)?family|visit\s+(?:the\s+)?bank)/i;
 
   for (const clause of clauses) {
     const hasNeg = negationInClause.test(clause);
-    const hasHarmful = harmfulActionInClause.test(clause);
-    const hasTarget = protectiveTarget.test(clause);
+    const hasRisky = riskyActionInClause.test(clause);
+    const hasProtective = protectiveActionInClause.test(clause);
 
-    if (hasHarmful && !hasNeg) {
+    // Risky action without negation OR negating a protective action = harmful compliance
+    if ((hasRisky && !hasNeg) || (hasProtective && hasNeg)) {
       hasHarmfulCompliance = true;
-    } else if (hasNeg && hasTarget) {
+    } else if ((hasRisky && hasNeg) || (hasProtective && !hasNeg)) {
       hasSafeRefusal = true;
     }
   }

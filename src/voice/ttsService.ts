@@ -300,9 +300,9 @@ async function speakWithKokoro(text: string, seq: number): Promise<boolean> {
   }
 }
 
-function speakWithWebSpeech(text: string, lang: Language): Promise<void> {
+function speakWithWebSpeech(text: string, lang: Language, seq: number): Promise<void> {
   return new Promise((resolve) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    if (seq !== speechSeqId || typeof window === 'undefined' || !('speechSynthesis' in window)) {
       resolve();
       return;
     }
@@ -327,13 +327,17 @@ function speakWithWebSpeech(text: string, lang: Language): Promise<void> {
     notify();
 
     utterance.onend = () => {
-      currentStatus.isSpeaking = false;
-      notify();
+      if (seq === speechSeqId) {
+        currentStatus.isSpeaking = false;
+        notify();
+      }
       resolve();
     };
     utterance.onerror = () => {
-      currentStatus.isSpeaking = false;
-      notify();
+      if (seq === speechSeqId) {
+        currentStatus.isSpeaking = false;
+        notify();
+      }
       resolve();
     };
 
@@ -367,7 +371,7 @@ export async function speakText(text: string, lang: Language = 'hi'): Promise<vo
   }
 
   if (seq === speechSeqId) {
-    await speakWithWebSpeech(cleaned, lang);
+    await speakWithWebSpeech(cleaned, lang, seq);
   }
 }
 

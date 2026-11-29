@@ -131,8 +131,8 @@ export function ActionPaths({
           </div>
           <p className="mt-2 text-base font-medium text-emerald-900">
             {lang === 'hi'
-              ? 'पैसे नहीं गए हैं, तो पहले नंबर ब्लॉक करें और Chakshu पर रिपोर्ट करें। (1930 पैसे जाने के बाद के लिए है।)'
-              : 'Since no money was lost, block the number and report it on Chakshu. (1930 is for after money is lost.)'}
+              ? 'पैसे नहीं गए हैं, तो नंबर ब्लॉक करें और Chakshu पर रिपोर्ट करें। अगर OTP/PIN या कोई गोपनीय जानकारी दी गई है, तो 1930 पर भी संपर्क करें।'
+              : 'Since no money was lost, block the number and report it on Chakshu. If you shared an OTP/PIN or credentials, also contact 1930.'}
           </p>
         </div>
 
@@ -271,6 +271,15 @@ export function ActionPaths({
                 : 'Share / Copy Message'}
             </button>
           </div>
+          {(trustedContact.name || trustedContact.phone) && (
+            <button
+              type="button"
+              onClick={() => onSaveContact({ name: '', phone: '' })}
+              className="min-h-[48px] w-full rounded-xl border border-red-200 bg-red-50 py-2 text-sm font-extrabold text-red-900 hover:bg-red-100"
+            >
+              {lang === 'hi' ? 'सेव किया गया परिवार डेटा मिटाएं' : 'Delete Saved Family Contact'}
+            </button>
+          )}
         </div>
 
         {/* Family Guide */}

@@ -162,14 +162,33 @@ export function maskSensitiveInfo(text: string): {
     }
   );
 
-  // Mask spoken Hindi/English digit sequences after OTP/PIN (e.g. "ओटीपी एक दो तीन चार पांच छह")
+  // Mask spoken Hindi/English digit sequences after or before OTP/PIN (e.g. "My OTP is one two three four five six" or "one two three four five six is my OTP")
+  const spokenDigitSeq =
+    '(?:(?:शून्य|एक|दो|तीन|चार|पांच|पाँच|छह|सात|आठ|नौ|zero|one|two|three|four|five|six|seven|eight|nine)(?:\\s+|$)){4,6}';
   masked = masked.replace(
-    /((?:otp|pin|ओटीपी|पिन)[^0-9०-९a-zA-Z]{0,12})((?:(?:शून्य|एक|दो|तीन|चार|पांच|पाँच|छह|सात|आठ|नौ|zero|one|two|three|four|five|six|seven|eight|nine)\s*){4,6})/gi,
+    new RegExp(`((?:otp|pin|ओटीपी|पिन)[^0-9०-९]{0,24}?)(${spokenDigitSeq})`, 'gi'),
     (_m, prefix: string) => {
       hadSensitiveData = true;
       return `${prefix}[XXXX] `;
     }
   );
+  masked = masked.replace(
+    new RegExp(`(${spokenDigitSeq})([^0-9०-९]{0,24}?(?:otp|pin|ओटीपी|पिन))`, 'gi'),
+    (_m, _digits: string, suffix: string) => {
+      hadSensitiveData = true;
+      return `[XXXX] ${suffix}`;
+    }
+  );
+
+  // Mask Indian PAN card numbers (ABCDE1234F) and UPI IDs (name@bank)
+  masked = masked.replace(/\b[A-Z]{5}\d{4}[A-Z]\b/g, () => {
+    hadSensitiveData = true;
+    return '[PAN-MASKED]';
+  });
+  masked = masked.replace(/\b[a-zA-Z0-9._-]+@[a-zA-Z]{2,}\b/g, () => {
+    hadSensitiveData = true;
+    return '[UPI-MASKED]';
+  });
 
   // Mask 4-6 digit numbers after OTP / PIN / code keywords (avoiding \D eating Devanagari digits)
   masked = masked.replace(
@@ -303,19 +322,30 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
       nonNegatedText
     );
 
+  // Passive informational/news notices without any demand or coercion
+  const isPassiveNotice =
+    /(?:has been\s+(?:credited|debited|received|completed|processed)|transfer\s+completed\s+successfully|credited\s+to\s+your\s+account|arrested\s+(?:criminals|accused|suspects|gang))/i.test(
+      nonNegatedText
+    ) &&
+    !hasExplicitCredentialDemand &&
+    !categoriesPresent.includes('isolation') &&
+    !categoriesPresent.includes('remote_access');
+
   // Only treat as informational OTP SMS when a safety warning is present AND
   // there is no explicit credential demand or pressure anywhere outside the negated warning.
   const isInformationalOtpWarning =
-    negatedSpans.length > 0 &&
-    !hasExplicitCredentialDemand &&
-    !categoriesPresent.includes('fear') &&
-    !categoriesPresent.includes('isolation') &&
-    !categoriesPresent.includes('payment') &&
-    !categoriesPresent.includes('remote_access');
+    (negatedSpans.length > 0 &&
+      !hasExplicitCredentialDemand &&
+      !categoriesPresent.includes('fear') &&
+      !categoriesPresent.includes('isolation') &&
+      !categoriesPresent.includes('payment') &&
+      !categoriesPresent.includes('remote_access')) ||
+    isPassiveNotice;
 
   let dangerScore = 0;
   for (const cat of categoriesPresent) {
     if (isInformationalOtpWarning && cat === 'sensitive_data') continue;
+    if (isPassiveNotice && (cat === 'payment' || cat === 'fear' || cat === 'authority')) continue;
     const rule = CATEGORY_RULES.find((r) => r.category === cat);
     if (rule) dangerScore += rule.weight;
   }
@@ -323,13 +353,13 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
   dangerScore = Math.min(100, dangerScore);
 
   const hasCriticalAsk =
-    categoriesPresent.includes('payment') ||
+    (categoriesPresent.includes('payment') && !isPassiveNotice) ||
     (categoriesPresent.includes('sensitive_data') && !isInformationalOtpWarning) ||
     categoriesPresent.includes('remote_access');
 
   const hasPressure =
-    categoriesPresent.includes('authority') ||
-    categoriesPresent.includes('fear') ||
+    (categoriesPresent.includes('authority') && !isPassiveNotice) ||
+    (categoriesPresent.includes('fear') && !isPassiveNotice) ||
     categoriesPresent.includes('isolation');
 
   let verdict: VerdictLevel = 'no_clear_signs';

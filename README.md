@@ -5,9 +5,9 @@ Built for the **Wispr Flow × Scaler — "India Runs on Voice"** Hackathon (**Ev
 
 ## What Ruko Does
 - **1-Tap Voice Check:** Speak in Hindi, Hinglish, or English — Ruko masks Aadhaar/OTP/PIN locally before checking for scam patterns.
-- **Live Guardian (Speakerphone Monitor):** Continuously listens during suspicious calls, scores scam stages in real time, and interrupts with an audio + visual Red Takeover Alert before money is sent.
-- **Golden Hour (`1930`) & Evidence Kit:** If money was lost, provides a 1-tap `tel:1930` call button, live timer, 5-step recovery checklist, and copy-ready Evidence Kit.
-- **Parivar Kavach & Protection Toolkit:** 1-tap WhatsApp family alert, SMS/APK link checker, Shopkeeper QR/UPI PIN rule shield, Fake CBI Notice verifier, Family Safe-Word, and interactive Scam Fire-Drill.
+- **Live Guardian (Experimental Speakerphone Monitor):** Designed for a nearby second device on speakerphone; monitors a bounded rolling transcript window, scores scam stages locally in real time, and alerts before money is sent.
+- **Golden Hour (`1930`) & Evidence Kit:** 1-tap `tel:1930` call button, recovery timer, pre-filled `1930` script, 5-step checklist, and copy/download Evidence Kit (with verification prompt for pre-filled suggestions).
+- **Parivar Kavach & Protection Toolkit:** 1-tap WhatsApp family alert, SMS/Link risk check, Shopkeeper QR/UPI PIN rule shield, Suspicious Notice Checklist, Family Safe-Word, and interactive Scam Fire-Drill.
 
 ## Architecture (100% Free-Tier Friendly)
 - **Frontend:** React 19, TypeScript, Tailwind CSS v4, Vite (`max-w-6xl` responsive mobile + laptop/wide-screen layout, `48px+` elderly-friendly touch targets, `रुको. बोलो. बचो.` branding).
