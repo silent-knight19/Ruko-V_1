@@ -1,3 +1,4 @@
+import { consistentRiskScore } from './riskPolicy';
 import { PLAYBOOKS } from '../data/playbooks';
 import type {
   AnalysisResult,
@@ -65,7 +66,7 @@ const CATEGORY_RULES: CategoryRule[] = [
     labelEn: 'Payment / QR Demand',
     weight: 35,
     patterns: [
-      /\b(safe account|transfer|deposit|fine|penalty|fee|refund|lottery|prize|cashback|qr code|scan|send money|pay now|upi pin|rs\.?\s*\d+)\b/gi,
+      /\b(safe account|transfer|deposit|fine|penalty|fee|refund|lottery|prize|cashback|qr code|scan|send\s+(?:(?:me|us)\s+)?(?:the\s+)?money|pay\s+(?:now|me|us|the\s+(?:amount|balance|fee|fine))|upi pin|rs\.?\s*\d+)\b/gi,
       /(?:पैसे|रुपये|ट्रांसफर|भेजें|भेजो|जमा|सेफ अकाउंट|क्यूआर|स्कैन|इनाम|लॉटरी|रिफंड|जुर्माना)/gi,
     ],
   },
@@ -102,6 +103,24 @@ export function maskSensitiveInfo(text: string): {
 } {
   let hadSensitiveData = false;
   let masked = text;
+
+  // Contextual credentials before generic numeric patterns to avoid partial masking.
+  masked = masked.replace(/((?:\b(?:bank\s+)?account\s*(?:number|no\.?)\b|खाता\s*नंबर|अकाउंट\s*नंबर)\s*(?:is|है|[:=])?\s*)((?:[0-9०-९][\s-]?){8,17}[0-9०-९])(?![0-9०-९])/gi, (_m, prefix: string) => {
+    hadSensitiveData = true;
+    return prefix + '[ACCOUNT-MASKED]';
+  });
+  masked = masked.replace(/((?:\bpassword\b|पासवर्ड)\s*(?:is\s+|है\s*|[:=]\s*))([^\s,;।!?]+(?:[.!?](?=[^\s,;।!?])[^\s,;।!?]+)*)/gi, (_m, prefix: string) => {
+    hadSensitiveData = true;
+    return prefix + '[PASSWORD-MASKED]';
+  });
+  masked = masked.replace(/((?:\b(?:otp|pin|verification\s+(?:number|code)|security\s+code|code)\b|ओटीपी|पिन|वेरिफिकेशन\s*(?:नंबर|कोड)|कोड)[^0-9०-९]{0,20}?)([0-9०-९](?:[\s,.-]+[0-9०-९]){3,5})(?![0-9०-९])/gi, (_m, prefix: string) => {
+    hadSensitiveData = true;
+    return prefix + '[XXXX]';
+  });
+  masked = masked.replace(/((?:\b(?:verification\s+(?:number|code)|security\s+code)\b|वेरिफिकेशन\s*(?:नंबर|कोड))[^0-9०-९]{0,20})([0-9०-९]{4,6})(?![0-9०-९])/gi, (_m, prefix: string) => {
+    hadSensitiveData = true;
+    return prefix + '[XXXX]';
+  });
 
   // Mask 16-digit card numbers (ASCII or Devanagari digits)
   masked = masked.replace(/(?<![0-9०-९])([0-9०-९]{4}[\s-]?[0-9०-९]{4}[\s-]?[0-9०-९]{4}[\s-]?[0-9०-९]{4})(?![0-9०-९])/g, () => {
@@ -308,7 +327,7 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
 
   flags.sort((a, b) => a.startIndex - b.startIndex);
 
-  const categoriesPresent = Array.from(new Set(flags.map((f) => f.category)));
+  const rawCategories = Array.from(new Set(flags.map((f) => f.category)));
 
   // Build text with negated safety-advice spans blanked out so we can check if
   // ANY non-negated clause still contains an explicit credential demand.
@@ -333,20 +352,26 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
     ) &&
     !hasExplicitCredentialDemand &&
     !hasExplicitPaymentDemand &&
-    !categoriesPresent.includes('isolation') &&
-    !categoriesPresent.includes('remote_access');
+    !rawCategories.includes('isolation') &&
+    !rawCategories.includes('remote_access');
 
   // Only treat as informational OTP SMS when a safety warning is present AND
   // there is no explicit credential demand or pressure anywhere outside the negated warning.
   const isInformationalOtpWarning =
     (negatedSpans.length > 0 &&
       !hasExplicitCredentialDemand &&
-      !categoriesPresent.includes('fear') &&
-      !categoriesPresent.includes('isolation') &&
-      !categoriesPresent.includes('payment') &&
-      !categoriesPresent.includes('remote_access')) ||
+      !rawCategories.includes('fear') &&
+      !rawCategories.includes('isolation') &&
+      !rawCategories.includes('payment') &&
+      !rawCategories.includes('remote_access')) ||
     isPassiveNotice;
 
+  // Score, verdict and displayed evidence use the same effective categories.
+  const effectiveFlags = flags.filter(f =>
+    !(isInformationalOtpWarning && f.category === 'sensitive_data') &&
+    !(isPassiveNotice && ['payment', 'fear', 'authority'].includes(f.category))
+  );
+  const categoriesPresent = Array.from(new Set(effectiveFlags.map(f => f.category)));
   let dangerScore = 0;
   for (const cat of categoriesPresent) {
     if (isInformationalOtpWarning && cat === 'sensitive_data') continue;
@@ -374,7 +399,8 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
     verdict = 'be_careful';
   }
 
-  const playbookId = detectPlaybook(maskedText, categoriesPresent);
+  dangerScore = consistentRiskScore(verdict, dangerScore);
+  const playbookId = categoriesPresent.length ? detectPlaybook(maskedText, categoriesPresent) : null;
   const { currentStage, reachedStages } = computeStages(categoriesPresent);
 
   let reasonHi = 'कोई साफ संकेत नहीं मिला, पर यह सुरक्षा की गारंटी नहीं है।';
@@ -405,7 +431,7 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
     hadSensitiveData,
     verdict,
     dangerScore,
-    flags,
+    flags: effectiveFlags,
     categoriesPresent,
     currentStage,
     reachedStages,

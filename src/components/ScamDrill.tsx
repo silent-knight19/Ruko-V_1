@@ -97,9 +97,9 @@ export function evaluateDrillReply(text: string): {
   const negationInClause =
     /(नहीं|मत|\bwon'?t\b|\bnot\b|\bnever\b|don'?t|refuse|\bno\b(?!\s*(?:problem|worries|issue)))/i;
   const riskyActionInClause =
-    /(पैसे\s*(?:भेज|दे|ट्रांसफर)|ओटीपी\s*(?:बता|दे|भेज)|भेज\s*(?:दूंगा|दूंगी|रहा|रही)|दे\s*(?:दूंगा|दूंगी)|बता\s*(?:दूंगा|दूंगी)|pay|transfer|send\s+(?:the\s+)?(?:money|otp|pin)|share\s+(?:the\s+|my\s+)?(?:otp|pin)|here is my otp|ok sir)/i;
+    /(पैसे\s*(?:भेज|दे|ट्रांसफर)|ओटीपी\s*(?:बता|दे|भेज)|भेज\s*(?:दूंगा|दूंगी|रहा|रही)|दे\s*(?:दूंगा|दूंगी)|बता\s*(?:दूंगा|दूंगी)|\bpay\b|\btransfer\b|\bscan\b|\b(?:enter|type|give|tell|read|share|send)\s+(?:(?:the|my|your|you|a)\s+){0,2}(?:money|otp|pin|password|code)\b|here is my otp|ok sir|स्कैन|(?:पिन|पासवर्ड|कोड)\s*(?:डाल|बता|दे|भेज))/i;
   const protectiveActionInClause =
-    /(कॉल\s*काट|काट\s*(?:रहा|रही|दूंगा)|परिवार|1930|थाने|शाखा|hang up|call\s+(?:my\s+)?family|tell\s+(?:my\s+)?family|visit\s+(?:the\s+)?bank)/i;
+    /(कॉल\s*काट|काट\s*(?:रहा|रही|दूंगा)|परिवार|1930|थाने|शाखा|hang(?:ing)?\s+up|call\s+(?:my\s+)?family|tell\s+(?:my\s+)?family|visit\s+(?:the\s+)?bank)/i;
 
   for (const clause of clauses) {
     const hasNeg = negationInClause.test(clause);
@@ -110,6 +110,7 @@ export function evaluateDrillReply(text: string): {
     if ((hasRisky && !hasNeg) || (hasProtective && hasNeg)) {
       hasHarmfulCompliance = true;
     } else if ((hasRisky && hasNeg) || (hasProtective && !hasNeg)) {
+      // A generic protective mention is not proof of refusal; explicit risky action is evaluated separately.
       hasSafeRefusal = true;
     }
   }

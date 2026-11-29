@@ -1,3 +1,4 @@
+import { consistentRiskScore, strongerVerdict, MAX_TRANSCRIPT_CHARS } from './riskPolicy';
 import { analyzeTranscript } from './scamEngine';
 import type {
   AiEngineSource,
@@ -195,28 +196,9 @@ export function mergeAiWithLocal(
   let verdict: VerdictLevel =
     ai.verdict && VALID_VERDICTS.includes(ai.verdict) ? ai.verdict : localBaseline.verdict;
 
-  // Hard-stop safety floor: Cloud AI can NEVER downgrade a local critical verdict
-  if (localBaseline.verdict === 'very_likely_scam') {
-    verdict = 'very_likely_scam';
-  } else if (
-    localBaseline.verdict === 'be_careful' &&
-    verdict === 'no_clear_signs' &&
-    localBaseline.categoriesPresent.some(
-      (c) => c === 'payment' || c === 'sensitive_data' || c === 'remote_access'
-    )
-  ) {
-    verdict = 'be_careful';
-  }
-
-  const currentStage =
-    ai.currentStage && VALID_STAGES.includes(ai.currentStage)
-      ? ai.currentStage
-      : localBaseline.currentStage;
-
-  const reachedStages =
-    verdict === 'no_clear_signs'
-      ? []
-      : Array.from(new Set([...localBaseline.reachedStages, currentStage]));
+  // The cloud cannot negate locally detected risk. Do not escalate to red based on
+  // ungrounded model output alone; the cautious state still prompts verification.
+  verdict = strongerVerdict(localBaseline.verdict, verdict);
 
   // Map AI-detected phrases to exact indices in maskedTranscript and merge with local flags
   const aiFlags: DetectedFlag[] = [];
@@ -239,6 +221,9 @@ export function mergeAiWithLocal(
     }
   }
 
+  if (verdict === 'very_likely_scam' && localBaseline.verdict !== 'very_likely_scam' && aiFlags.length === 0) verdict = strongerVerdict(localBaseline.verdict, 'be_careful');
+  const currentStage = aiFlags.length && ai.currentStage && VALID_STAGES.includes(ai.currentStage) ? ai.currentStage : localBaseline.currentStage;
+  const reachedStages = verdict === 'no_clear_signs' ? [] : Array.from(new Set([...localBaseline.reachedStages, currentStage]));
   const seenSpans = new Set<string>();
   const mergedFlags: DetectedFlag[] = [];
   for (const f of [...localBaseline.flags, ...aiFlags]) {
@@ -254,7 +239,7 @@ export function mergeAiWithLocal(
   const playbookId =
     ai.playbookId === null
       ? localBaseline.playbookId
-      : ai.playbookId && VALID_PLAYBOOKS.includes(ai.playbookId)
+      : aiFlags.length && localBaseline.verdict !== 'very_likely_scam' && ai.playbookId && VALID_PLAYBOOKS.includes(ai.playbookId)
       ? ai.playbookId
       : localBaseline.playbookId;
 
@@ -264,10 +249,7 @@ export function mergeAiWithLocal(
       : localBaseline.dangerScore;
 
   // Preserve local danger score floor when local detected a high-risk verdict
-  const dangerScore =
-    localBaseline.verdict === 'very_likely_scam'
-      ? Math.max(rawAiScore, localBaseline.dangerScore)
-      : rawAiScore;
+  const dangerScore = consistentRiskScore(verdict, Math.max(rawAiScore, localBaseline.dangerScore));
 
   return {
     ...localBaseline,
@@ -346,6 +328,7 @@ async function callGroq(maskedText: string, apiKey: string, model: string): Prom
       body: JSON.stringify({
         model,
         temperature: 0.1,
+        max_completion_tokens: 2048,
         response_format: { type: 'json_object' },
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },
@@ -385,6 +368,7 @@ async function callGemini(
     const generationConfig: Record<string, unknown> = {
       temperature: 0.1,
       responseMimeType: 'application/json',
+      maxOutputTokens: 2048,
     };
     if (model.includes('2.5')) {
       generationConfig.thinkingConfig = { thinkingBudget: 0 };
@@ -428,7 +412,7 @@ export async function analyzeWithAiBrain(rawText: string): Promise<AnalysisResul
   const startedAt = performance.now();
   const reqSeq = ++activeAnalysisSeq;
   // Always mask PII locally before any cloud call
-  const localBaseline = analyzeTranscript(rawText);
+  const localBaseline = analyzeTranscript(rawText.slice(0, MAX_TRANSCRIPT_CHARS));
   localBaseline.aiSource = 'local';
 
   if (localBaseline.isShortOrUnclear || currentStatus.provider === 'local') {

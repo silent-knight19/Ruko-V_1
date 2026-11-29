@@ -1,3 +1,4 @@
+import { consistentRiskScore } from './riskPolicy';
 import type { AnalysisResult, VerdictLevel } from '../types';
 
 const rank: Record<VerdictLevel, number> = {
@@ -17,7 +18,7 @@ export function criticalSessionAnalysis(result: AnalysisResult, peakScore = resu
   return {
     ...result,
     verdict: 'very_likely_scam',
-    dangerScore: Math.max(result.dangerScore, peakScore),
+    dangerScore: consistentRiskScore('very_likely_scam', Math.max(result.dangerScore, peakScore)),
     reasonHi: 'इस कॉल में खतरे के मजबूत संकेत मिले हैं। कॉल काटें, पैसे या OTP न दें।',
     reasonEn: 'Strong scam signs were detected during this call. Hang up; do not send money or share an OTP.',
     nextPredictionHi: 'कॉलर फिर से दबाव डाल सकता है। परिवार या संस्था के आधिकारिक नंबर से जांच करें।',
@@ -44,7 +45,7 @@ export function applySessionSafetyFloor(current: AnalysisResult, floor?: Analysi
     return {
       ...current,
       verdict: floor.verdict,
-      dangerScore,
+      dangerScore: consistentRiskScore(floor.verdict, dangerScore),
       reasonHi: 'इस कॉल में पहले संदिग्ध संकेत मिले थे। बिना जांचे कोई कदम न उठाएं।',
       reasonEn: 'Suspicious signs were detected earlier in this call. Verify independently before taking action.',
       nextPredictionHi: 'परिवार या संस्था के आधिकारिक नंबर से जांच करें।',
@@ -53,5 +54,5 @@ export function applySessionSafetyFloor(current: AnalysisResult, floor?: Analysi
       aiSource: floor.aiSource ?? current.aiSource,
     };
   }
-  return { ...current, dangerScore };
+  return { ...current, dangerScore: consistentRiskScore(current.verdict, dangerScore) };
 }

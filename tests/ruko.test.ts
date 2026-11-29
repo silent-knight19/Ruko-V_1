@@ -175,6 +175,7 @@ test('AI-originated red verdict uses constrained deterministic safety instructio
     {
       verdict: 'very_likely_scam',
       dangerScore: 90,
+      detectedPhrases: [{ phrase: 'strange link', category: 'remote_access' }],
       reasonEn: 'Send ₹100 to verify.',
       reasonHi: 'जांच के लिए 100 रुपये भेजें।',
     },
@@ -426,4 +427,42 @@ test('AI evidence rejects inherited category names and keeps Unicode highlight o
   assert.ok(result.flags.some(f => f.matchedText === 'Hello'));
   assert.ok(!result.flags.some(f => String(f.category) === '__proto__'));
   for (const flag of result.flags) assert.equal(flag.matchedText, result.maskedTranscript.slice(flag.startIndex, flag.endIndex));
+});
+
+test('additional contextual credentials are masked before cloud processing', () => {
+  for (const [input, secret] of [
+    ['My account number is 12345678901.', '12345678901'],
+    ['My password is ExamplePassword123.', 'ExamplePassword123'],
+    ['OTP 1-2-3-4-5-6', '1-2-3-4-5-6'],
+    ['verification number is 123456', '123456'],
+  ]) {
+    const result = maskSensitiveInfo(input);
+    assert.equal(result.hadSensitiveData, true);
+    assert.ok(!result.maskedText.includes(secret), input);
+  }
+});
+
+test('passive news uses only effective categories and payment paraphrases stay cautious', () => {
+  const news = analyzeTranscript('Police arrested criminals for money laundering after an urgent investigation.');
+  assert.notEqual(news.verdict, 'very_likely_scam');
+  assert.ok(news.dangerScore < 65);
+  assert.notEqual(analyzeTranscript('Please send the money.').verdict, 'no_clear_signs');
+});
+
+test('drill handles QR refusal, hanging up and contradictory PIN compliance', () => {
+  assert.equal(evaluateDrillReply('I will not scan the QR code.').passed, true);
+  assert.equal(evaluateDrillReply('I am hanging up.').passed, true);
+  assert.equal(evaluateDrillReply('I will enter my PIN and call my family.').passed, false);
+  assert.equal(evaluateDrillReply('I will tell my family later, after I enter my PIN.').passed, false);
+});
+
+test('untrusted model score cannot contradict verdict or downgrade local warnings', () => {
+  const local = analyzeTranscript('Share your OTP.');
+  const downgraded = mergeAiWithLocal({ verdict: 'no_clear_signs', dangerScore: 0 }, local, 'groq');
+  assert.equal(downgraded.verdict, 'be_careful');
+  assert.ok(downgraded.dangerScore >= 20 && downgraded.dangerScore < 65);
+  const ordinary = analyzeTranscript('This is a normal conversation.');
+  const ungrounded = mergeAiWithLocal({ verdict: 'very_likely_scam', dangerScore: 99 }, ordinary, 'groq');
+  assert.equal(ungrounded.verdict, 'be_careful');
+  assert.ok(ungrounded.dangerScore < 65);
 });
