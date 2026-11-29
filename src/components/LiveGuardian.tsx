@@ -36,6 +36,7 @@ export function LiveGuardian({
   const [alertFired, setAlertFired] = useState(false);
   const [peakDanger, setPeakDanger] = useState(0);
   const [confirmedRed, setConfirmedRed] = useState(false);
+  const [peakAnalysis, setPeakAnalysis] = useState<AnalysisResult | null>(null);
 
   const listenerRef = useRef<VoiceListener | null>(null);
   const simTimerRef = useRef<number | null>(null);
@@ -64,7 +65,7 @@ export function LiveGuardian({
   const isRedAlert =
     confirmedRed || analysis.verdict === 'very_likely_scam' || dangerPct >= 65;
 
-  // Preserve cumulative peak danger and confirmed red verdict across rolling windows
+  // Preserve cumulative peak danger, confirmed red verdict, and highest-risk analysis across rolling windows
   useEffect(() => {
     if (rawDangerPct > peakDanger) {
       setPeakDanger(rawDangerPct);
@@ -72,7 +73,14 @@ export function LiveGuardian({
     if ((analysis.verdict === 'very_likely_scam' || rawDangerPct >= 65) && !confirmedRed) {
       setConfirmedRed(true);
     }
-  }, [rawDangerPct, peakDanger, analysis.verdict, confirmedRed]);
+    if (
+      !peakAnalysis ||
+      analysis.dangerScore > peakAnalysis.dangerScore ||
+      (analysis.verdict === 'very_likely_scam' && peakAnalysis.verdict !== 'very_likely_scam')
+    ) {
+      setPeakAnalysis(analysis);
+    }
+  }, [rawDangerPct, peakDanger, analysis, confirmedRed, peakAnalysis]);
 
   // Debounced live AI analysis on a bounded rolling window (max 8 cloud checks/session)
   useEffect(() => {
@@ -145,6 +153,7 @@ export function LiveGuardian({
     setAlertFired(false);
     setPeakDanger(0);
     setConfirmedRed(false);
+    setPeakAnalysis(null);
     setAiState(null);
     cloudChecksRef.current = 0;
     suppressMicUntilRef.current = 0;
@@ -192,6 +201,7 @@ export function LiveGuardian({
     setAlertFired(false);
     setPeakDanger(0);
     setConfirmedRed(false);
+    setPeakAnalysis(null);
     setAiState(null);
     cloudChecksRef.current = 0;
     suppressMicUntilRef.current = 0;
@@ -388,7 +398,14 @@ export function LiveGuardian({
           onClick={() => {
             stopLive();
             if (transcript.trim()) {
-              onFinishToVerdict(transcript, analysis);
+              const best =
+                peakAnalysis && peakAnalysis.dangerScore >= analysis.dangerScore
+                  ? peakAnalysis
+                  : analysis;
+              const finalResult: AnalysisResult = confirmedRed
+                ? { ...best, verdict: 'very_likely_scam', dangerScore: Math.max(best.dangerScore, dangerPct) }
+                : best;
+              onFinishToVerdict(transcript, finalResult);
             } else {
               onCancel();
             }

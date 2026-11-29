@@ -228,9 +228,31 @@ export function App() {
     listenerRef.current?.stop();
   };
 
-  const runAnalysis = async (inputText: string) => {
+  const runAnalysis = async (inputText: string, sessionFloor?: AnalysisResult) => {
     const mySession = ++analysisSessionRef.current;
     const localBaseline = analyzeTranscript(inputText);
+    const effectiveBaseline: AnalysisResult =
+      sessionFloor &&
+      (sessionFloor.verdict === 'very_likely_scam' ||
+        sessionFloor.dangerScore > localBaseline.dangerScore)
+        ? {
+            ...localBaseline,
+            verdict:
+              sessionFloor.verdict === 'very_likely_scam'
+                ? 'very_likely_scam'
+                : localBaseline.verdict,
+            dangerScore: Math.max(localBaseline.dangerScore, sessionFloor.dangerScore),
+            playbookId: localBaseline.playbookId ?? sessionFloor.playbookId,
+            reasonHi:
+              sessionFloor.verdict === 'very_likely_scam'
+                ? sessionFloor.reasonHi
+                : localBaseline.reasonHi,
+            reasonEn:
+              sessionFloor.verdict === 'very_likely_scam'
+                ? sessionFloor.reasonEn
+                : localBaseline.reasonEn,
+          }
+        : localBaseline;
     const amountMatch = inputText.match(/(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d{1,2})?|\b[\d,]+\s*(?:रुपये|rupees)\b/i);
     const upiMatch = inputText.match(/\b[a-zA-Z0-9._-]+@[a-zA-Z]{2,}\b/);
     const buildEvidence = (res: AnalysisResult): EvidenceKitData => ({
@@ -257,21 +279,25 @@ export function App() {
       void speakText(msg, lang);
     };
 
-    // Instant safety-first display if local engine already detects a critical scam
-    if (localBaseline.verdict === 'very_likely_scam') {
-      setAnalysis({ ...localBaseline, aiSource: 'local' });
+    // Instant safety-first display if local engine or Live Guardian floor already detects a critical scam
+    if (effectiveBaseline.verdict === 'very_likely_scam') {
+      setAnalysis({ ...effectiveBaseline, aiSource: sessionFloor?.aiSource || 'local' });
       setChecksCount((c) => c + 1);
       setScamsBlockedCount((c) => c + 1);
-      setEvidence(buildEvidence(localBaseline));
+      setEvidence(buildEvidence(effectiveBaseline));
       setScreen('verdict');
       speakVerdict('very_likely_scam');
       try {
         const enriched = await analyzeWithAiBrain(inputText);
         if (analysisSessionRef.current === mySession) {
-          setAnalysis(enriched);
+          setAnalysis({
+            ...enriched,
+            verdict: 'very_likely_scam',
+            dangerScore: Math.max(enriched.dangerScore, effectiveBaseline.dangerScore),
+          });
         }
       } catch {
-        // Local critical verdict is already shown
+        // Local/Live Guardian critical verdict is already shown
       }
       return;
     }
@@ -280,14 +306,18 @@ export function App() {
     try {
       const result = await analyzeWithAiBrain(inputText);
       if (analysisSessionRef.current !== mySession) return;
-      setAnalysis(result);
+      const finalResult: AnalysisResult =
+        sessionFloor && sessionFloor.dangerScore > result.dangerScore
+          ? { ...result, dangerScore: sessionFloor.dangerScore }
+          : result;
+      setAnalysis(finalResult);
       setChecksCount((c) => c + 1);
-      if (result.verdict !== 'no_clear_signs') {
+      if (finalResult.verdict !== 'no_clear_signs') {
         setScamsBlockedCount((c) => c + 1);
       }
-      setEvidence(buildEvidence(result));
+      setEvidence(buildEvidence(finalResult));
       setScreen('verdict');
-      speakVerdict(result.verdict);
+      speakVerdict(finalResult.verdict);
     } finally {
       if (analysisSessionRef.current === mySession) {
         setIsAnalyzing(false);
@@ -815,7 +845,7 @@ export function App() {
               onFinishToVerdict={(finalText, res) => {
                 setTranscript(finalText);
                 if (!res.isShortOrUnclear) {
-                  void runAnalysis(finalText);
+                  void runAnalysis(finalText, res);
                   return;
                 }
                 setAnalysis(res);

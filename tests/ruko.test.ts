@@ -133,6 +133,18 @@ test('does not suppress real payment demands paired with passive-notice phrasing
     analyzeTranscript('SBI refund has been credited to your account. Pay the balance.').verdict,
     'very_likely_scam'
   );
+  assert.equal(
+    analyzeTranscript('SBI refund has been credited to your account. Transfer ₹5000.').verdict,
+    'very_likely_scam'
+  );
+  assert.equal(
+    analyzeTranscript('SBI refund has been credited to your account. Transfer 5000.').verdict,
+    'very_likely_scam'
+  );
+  assert.equal(
+    analyzeTranscript('SBI refund has been credited to your account. Transfer ₹५०००.').verdict,
+    'very_likely_scam'
+  );
 });
 
 test('malformed AI response never crashes mergeAiWithLocal and preserves local safety', () => {

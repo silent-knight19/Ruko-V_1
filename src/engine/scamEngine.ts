@@ -322,7 +322,7 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
       nonNegatedText
     );
   const hasExplicitPaymentDemand =
-    /(?:\b(?:transfer|pay|send|deposit|scan)\b.{0,24}\b(?:money|amount|balance|rs|₹|fee|fine|upi|qr|now|immediately)\b|\b(?:qr\s*code|upi\s*pin)\b|पैसे\s*(?:भेज|दे|ट्रांसफर|जमा)|रुपये\s*(?:भेज|दे|ट्रांसफर|जमा)|ट्रांसफर\s*(?:करें|करो)|स्कैन|जुर्माना)/i.test(
+    /(?:\b(?:transfer|pay|send|deposit|scan)\b.{0,24}(?:\b(?:money|amount|balance|rs\.?|fee|fine|upi|qr|now|immediately)\b|₹\s*[0-9०-९]+|[0-9०-९]{2,}(?![0-9०-९]))|\b(?:qr\s*code|upi\s*pin)\b|पैसे\s*(?:भेज|दे|ट्रांसफर|जमा)|रुपये\s*(?:भेज|दे|ट्रांसफर|जमा)|ट्रांसफर\s*(?:करें|करो)|स्कैन|जुर्माना)/i.test(
       nonNegatedText
     );
 
