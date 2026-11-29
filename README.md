@@ -35,3 +35,9 @@ npm run dev
    - `GEMINI_API_KEY` (Free tier at aistudio.google.com)
    - `DEEPGRAM_API_KEY` (Free tier credit at console.deepgram.com)
 3. Deploy — Vite builds `dist/` and `/api/analyze`, `/api/tts`, `/api/stt` run on Vercel Edge Runtime automatically.
+
+### Safety & deployment limits
+- Emergency Hindi speech uses the natural cloud voice when available, with an inline fixed Hindi MP3 fallback (after the app has loaded). Browser autoplay rules still apply; this is not an offline cold-start/PWA guarantee.
+- Transcript masking is best-effort. Browser/cloud STT may process raw speech before masking. Do not speak or enter real credentials.
+- The per-IP rate limit is in-memory per function instance, not distributed quota enforcement. Public endpoints remain intentionally unauthenticated. Use provider quotas and platform-level protection for larger-scale rollout.
+- CI records production and full dependency advisories separately. A passing build does not mean no vulnerabilities are present.

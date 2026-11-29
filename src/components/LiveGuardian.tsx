@@ -14,7 +14,7 @@ import { analyzeTranscript } from '../engine/scamEngine';
 import { applySessionSafetyFloor, criticalSessionAnalysis, selectPeakAnalysis } from '../engine/sessionSafety';
 import type { AnalysisResult, DemoScenario, Gender, Language } from '../types';
 import { VoiceListener, isContinuousSttSupported } from '../voice/sttService';
-import { speakText, stopSpeaking, triggerEmergencyAlert } from '../voice/ttsService';
+import { speakText, speakEmergency, stopSpeaking, triggerEmergencyAlert } from '../voice/ttsService';
 
 interface LiveGuardianProps {
   lang: Language;
@@ -120,9 +120,9 @@ export function LiveGuardian({
       setAlertFired(true);
       suppressMicUntilRef.current = Date.now() + 4000;
       triggerEmergencyAlert();
-      void speakText(
+      void speakEmergency(
         lang === 'hi'
-          ? 'रुको! यह धोखा है, कॉल काटिए।'
+          ? 'रुको! यह बहुत ज़्यादा धोखा लग रहा है, कॉल काटिए।'
           : 'Stop! This looks like a scam. Hang up now.',
         lang
       );

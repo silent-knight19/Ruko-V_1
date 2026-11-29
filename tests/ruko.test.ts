@@ -1,3 +1,4 @@
+import { bundledHindiEmergency } from '../src/voice/emergencyHindi';
 import { BodyLimitError, guardApiRequest, readLimitedBody, secureApiResponse, fetchWithTimeout } from '../api/_guard';
 import { applySessionSafetyFloor, criticalSessionAnalysis, selectPeakAnalysis } from '../src/engine/sessionSafety';
 import test from 'node:test';
@@ -325,4 +326,15 @@ test('upstream timeout remains active during body consumption', async (t) => {
     return new Response(stream);
   });
   await assert.rejects(fetchWithTimeout('https://example.test', {}, 20), /aborted/);
+});
+
+
+test('bundled Hindi emergency audio is available without network or model loading', async () => {
+  const blob = bundledHindiEmergency();
+  assert.equal(blob.type, 'audio/mpeg');
+  assert.equal(blob.size, 1868);
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let checksum = 2166136261;
+  for (const byte of bytes) checksum = Math.imul(checksum ^ byte, 16777619) >>> 0;
+  assert.equal(checksum, 0xbfe0f9c5);
 });

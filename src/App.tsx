@@ -39,7 +39,7 @@ import type {
   TrustedContact,
 } from './types';
 import { VoiceListener, isSttSupported } from './voice/sttService';
-import { speakText, stopSpeaking } from './voice/ttsService';
+import { speakText, speakEmergency, stopSpeaking } from './voice/ttsService';
 
 const EMPTY_EVIDENCE: EvidenceKitData = {
   callTime: '',
@@ -256,7 +256,8 @@ export function App() {
           : lang === 'hi'
           ? 'कोई साफ संकेत नहीं मिला, पर यह सुरक्षा की गारंटी नहीं है। शक हो तो 1930 पर बात करें।'
           : 'No clear signs found, but this is not a guarantee. If unsure, call 1930.';
-      void speakText(msg, lang);
+      if (verdict === 'very_likely_scam') void speakEmergency(msg, lang);
+      else void speakText(msg, lang);
     };
 
     // Instant safety-first display if local engine or Live Guardian floor already detects a critical scam
