@@ -1,3 +1,5 @@
+import { checkRateLimit, fetchWithTimeout } from './_guard';
+
 export const config = {
   runtime: 'edge',
 };
@@ -33,6 +35,9 @@ export default async function handler(req: Request): Promise<Response> {
     });
   }
 
+  const limited = checkRateLimit(req, 30);
+  if (limited) return limited;
+
   let body: { maskedText?: string; provider?: string };
   try {
     body = (await req.json()) as { maskedText?: string; provider?: string };
@@ -43,6 +48,12 @@ export default async function handler(req: Request): Promise<Response> {
   const maskedText = body.maskedText?.trim();
   if (!maskedText) {
     return new Response(JSON.stringify({ error: 'maskedText is required' }), { status: 400 });
+  }
+  if (maskedText.length > 4000) {
+    return new Response(JSON.stringify({ error: 'Transcript exceeds 4000 character limit' }), {
+      status: 413,
+      headers: { 'Content-Type': 'application/json' },
+    });
   }
 
   const provider = body.provider || 'auto';
@@ -55,7 +66,7 @@ export default async function handler(req: Request): Promise<Response> {
 
   if ((provider === 'auto' || provider === 'groq') && groqKey) {
     try {
-      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      const res = await fetchWithTimeout('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -70,7 +81,7 @@ export default async function handler(req: Request): Promise<Response> {
             { role: 'user', content: `Transcript: ${maskedText}` },
           ],
         }),
-      });
+      }, 6500);
       if (!res.ok) throw new Error(`Groq HTTP ${res.status}`);
       const json = (await res.json()) as {
         choices?: Array<{ message?: { content?: string } }>;
@@ -100,7 +111,7 @@ export default async function handler(req: Request): Promise<Response> {
         generationConfig.thinkingConfig = { thinkingBudget: 0 };
       }
 
-      const res = await fetch(url, {
+      const res = await fetchWithTimeout(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -108,7 +119,7 @@ export default async function handler(req: Request): Promise<Response> {
           contents: [{ role: 'user', parts: [{ text: `Transcript: ${maskedText}` }] }],
           generationConfig,
         }),
-      });
+      }, 7500);
       if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);
       const json = (await res.json()) as {
         candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;

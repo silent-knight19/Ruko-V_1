@@ -47,8 +47,8 @@ export function NoticeAndSafeWord({
           <div>
             <h2 className="text-xl font-extrabold text-stone-900">
               {lang === 'hi'
-                ? 'नकली पुलिस / CBI नोटिस जांचें'
-                : 'Fake Police / CBI Notice Check'}
+                ? 'संदिग्ध नोटिस जांच सूची'
+                : 'Suspicious Notice Checklist'}
             </h2>
             <p className="text-xs font-medium text-stone-600">
               {lang === 'hi'
@@ -103,8 +103,8 @@ export function NoticeAndSafeWord({
                 <ShieldAlert className="h-5 w-5 shrink-0" />
                 <span>
                   {lang === 'hi'
-                    ? 'यह 100% नकली नोटिस है!'
-                    : 'This is a 100% FAKE Notice!'}
+                    ? 'खतरे के मजबूत संकेत — नकली नोटिस हो सकता है!'
+                    : 'Strong Scam Signs — Likely Fake Notice!'}
                 </span>
               </div>
               <button

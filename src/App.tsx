@@ -87,6 +87,10 @@ export function App() {
   const listenerRef = useRef<VoiceListener | null>(null);
 
   useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+
+  useEffect(() => {
     return () => {
       listenerRef.current?.abort();
       stopSpeaking();
@@ -138,6 +142,7 @@ export function App() {
     }
 
     setTranscript('');
+    setEvidence(EMPTY_EVIDENCE);
     setScreen('listening');
 
     const listener = new VoiceListener();
@@ -145,7 +150,13 @@ export function App() {
     let latestText = '';
 
     listener.start(
-      { lang: 'hi-IN', continuous: true, silenceMs: 1500, initialWaitMs: 4500, maxMs: 30000 },
+      {
+        lang: lang === 'hi' ? 'hi-IN' : 'en-IN',
+        continuous: true,
+        silenceMs: 1800,
+        initialWaitMs: 5000,
+        maxMs: 30000,
+      },
       {
         onTranscript: (text) => {
           latestText = text;
@@ -167,9 +178,15 @@ export function App() {
             );
             setScreen('confirm');
           } else if (words >= 2) {
-            // Auto-process smoothly after 1.5s silence straight to Verdict
+            // Always confirm what was heard before running verdict analysis
             setRetryCount(0);
-            runAnalysis(cleaned);
+            setScreen('confirm');
+            void speakText(
+              lang === 'hi'
+                ? `मैंने सुना: ${cleaned}। क्या यह सही है?`
+                : `I heard: ${cleaned}. Is this right?`,
+              lang
+            );
           } else {
             setSttError(
               lang === 'hi'
@@ -215,16 +232,13 @@ export function App() {
       }
       const amountMatch = inputText.match(/(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d{1,2})?|\b[\d,]+\s*(?:रुपये|rupees)\b/i);
       const upiMatch = inputText.match(/\b[a-zA-Z0-9._-]+@[a-zA-Z]{2,}\b/);
-      setEvidence((prev) => ({
-        ...prev,
-        callTime:
-          prev.callTime ||
-          new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
-        claimedIdentity:
-          prev.claimedIdentity || (result.playbookId ? result.playbookId.replace('_', ' ') : ''),
-        amountLost: prev.amountLost || (amountMatch ? amountMatch[0].trim() : ''),
-        receivingUpiOrAccount: prev.receivingUpiOrAccount || (upiMatch ? upiMatch[0] : ''),
-      }));
+      setEvidence({
+        ...EMPTY_EVIDENCE,
+        callTime: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+        claimedIdentity: result.playbookId ? result.playbookId.replace('_', ' ') : '',
+        amountLost: amountMatch ? amountMatch[0].trim() : '',
+        receivingUpiOrAccount: upiMatch ? upiMatch[0] : '',
+      });
       setScreen('verdict');
 
       const spokenVerdict =
@@ -275,7 +289,7 @@ export function App() {
                   {lang === 'hi' ? 'रुको. बोलो. बचो.' : 'Stop. Speak. Stay Safe.'}
                 </span>
                 <span className="mt-2.5 inline-block rounded-full border border-red-200 bg-red-50 px-3.5 py-1 text-xs font-extrabold text-red-900 sm:text-sm">
-                  {lang === 'hi' ? '100% मुफ्त • बिना लॉगिन • कोई ऑडियो सेव नहीं' : 'Free • No Login • No Audio Stored'}
+                  {lang === 'hi' ? '100% मुफ्त • बिना लॉगिन • प्राइवेसी-फर्स्ट' : 'Free • No Login • Privacy-First'}
                 </span>
               </div>
               <h1 className="mt-4 text-2xl font-extrabold leading-snug text-stone-900 sm:text-3xl">
@@ -551,8 +565,8 @@ export function App() {
                   </div>
                   <div className="mt-1 text-sm font-medium text-stone-700">
                     {lang === 'hi'
-                      ? `${checksCount} जांच • ${scamsBlockedCount} खतरे पकड़े गए`
-                      : `${checksCount} checks • ${scamsBlockedCount} scam risks caught`}
+                      ? `${checksCount} जांच • ${scamsBlockedCount} संदिग्ध मामले पकड़े गए`
+                      : `${checksCount} checks • ${scamsBlockedCount} suspicious risks flagged`}
                   </div>
                 </div>
               </button>
@@ -849,8 +863,8 @@ export function App() {
             </div>
             <ul className="space-y-2 text-sm font-medium text-stone-700">
               <li>• {lang === 'hi' ? 'कोई अकाउंट या लॉगिन नहीं।' : 'No account or login required.'}</li>
-              <li>• {lang === 'hi' ? 'कोई ऑडियो रिकॉर्ड या सेव नहीं होता।' : 'No audio is ever recorded or stored.'}</li>
-              <li>• {lang === 'hi' ? 'OTP, PIN और आधार नंबर अपने आप छुपा दिए जाते हैं।' : 'OTPs, PINs, and Aadhaar numbers are masked automatically.'}</li>
+              <li>• {lang === 'hi' ? 'टाइप की गई जांच पूरी तरह ऑफ़लाइन/डिवाइस पर हो सकती है; Ruko कोई ऑडियो सेव नहीं करता।' : 'Typed checks work locally; Ruko never stores audio recordings.'}</li>
+              <li>• {lang === 'hi' ? 'आवाज़ से बोलने पर ब्राउज़र/क्लाउड स्पीच ट्रांसक्रिप्शन का उपयोग होता है, और टेक्स्ट से OTP/PIN/आधार पहले ही छुपा दिए जाते हैं।' : 'Voice input uses browser or cloud speech transcription; OTPs, PINs, and Aadhaar numbers are masked in the transcript before cloud AI checks.'}</li>
               <li>• {lang === 'hi' ? 'यह केवल सलाह है, 1930 का विकल्प नहीं।' : 'Guidance only — never a replacement for 1930.'}</li>
             </ul>
           </div>

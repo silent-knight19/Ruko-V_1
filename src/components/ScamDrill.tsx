@@ -110,14 +110,19 @@ export function ScamDrill({ lang, onBack }: ScamDrillProps) {
   const evaluateVoiceReply = (text: string) => {
     const lower = text.toLowerCase();
     const refused =
-      /(नहीं|मत|काट|बंद|परिवार|1930|थाने|शाखा|no|won'?t|not|hang up|family|stop|fraud|scam|धोखा)/i.test(
+      /(नहीं|मत|काट|बंद|परिवार|1930|थाने|शाखा|no\b|won'?t|not\b|hang up|refuse|stop)/i.test(
         lower
       );
+    const agreedToPayOrShare =
+      /(देता हूँ|देती हूँ|भेज रहा|भेज रही|बताता हूँ|बताती हूँ|will pay|i will send|i will share|here is my otp|ok sir)/i.test(
+        lower
+      );
+    const passed = refused && !agreedToPayOrShare;
     setResult({
-      passed: refused,
+      passed,
       spottedFlag: refused,
-      refusedPayment: refused,
-      hungUp: refused,
+      refusedPayment: !agreedToPayOrShare && refused,
+      hungUp: passed,
     });
   };
 

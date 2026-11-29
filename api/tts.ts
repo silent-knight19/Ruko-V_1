@@ -1,3 +1,5 @@
+import { checkRateLimit, fetchWithTimeout } from './_guard';
+
 export const config = {
   runtime: 'edge',
 };
@@ -9,6 +11,9 @@ export default async function handler(req: Request): Promise<Response> {
       headers: { 'Content-Type': 'application/json' },
     });
   }
+
+  const limited = checkRateLimit(req, 40);
+  if (limited) return limited;
 
   const apiKey = process.env.DEEPGRAM_API_KEY?.trim();
   if (!apiKey) {
@@ -29,6 +34,12 @@ export default async function handler(req: Request): Promise<Response> {
   if (!text) {
     return new Response(JSON.stringify({ error: 'text is required' }), { status: 400 });
   }
+  if (text.length > 600) {
+    return new Response(JSON.stringify({ error: 'text exceeds 600 character limit' }), {
+      status: 413,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
 
   const configured = process.env.DEEPGRAM_MODEL?.trim() || 'flux-anjali-hi';
   const hasDevanagari = /[\u0900-\u097F]/.test(text);
@@ -41,14 +52,14 @@ export default async function handler(req: Request): Promise<Response> {
     ? 'https://api.deepgram.com/v2/speak'
     : 'https://api.deepgram.com/v1/speak';
 
-  const dgRes = await fetch(`${base}?model=${encodeURIComponent(model)}`, {
+  const dgRes = await fetchWithTimeout(`${base}?model=${encodeURIComponent(model)}`, {
     method: 'POST',
     headers: {
       Authorization: `Token ${apiKey}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ text }),
-  });
+  }, 7000);
 
   if (!dgRes.ok) {
     return new Response(JSON.stringify({ error: `Deepgram HTTP ${dgRes.status}` }), {

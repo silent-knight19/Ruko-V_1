@@ -1,3 +1,5 @@
+import { checkRateLimit, fetchWithTimeout } from './_guard';
+
 export const config = {
   runtime: 'edge',
 };
@@ -9,6 +11,9 @@ export default async function handler(req: Request): Promise<Response> {
       headers: { 'Content-Type': 'application/json' },
     });
   }
+
+  const limited = checkRateLimit(req, 20);
+  if (limited) return limited;
 
   const groqKey = process.env.GROQ_API_KEY?.trim();
   if (!groqKey) {
@@ -29,22 +34,29 @@ export default async function handler(req: Request): Promise<Response> {
   if (!audio || !(audio instanceof Blob)) {
     return new Response(JSON.stringify({ error: 'audio blob is required' }), { status: 400 });
   }
+  if (audio.size > 5 * 1024 * 1024) {
+    return new Response(JSON.stringify({ error: 'audio exceeds 5MB limit' }), {
+      status: 413,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
 
+  const ext = audio.type.includes('mp4') ? 'mp4' : audio.type.includes('ogg') ? 'ogg' : 'webm';
   const forward = new FormData();
-  forward.append('file', audio, 'speech.webm');
+  forward.append('file', audio, `speech.${ext}`);
   forward.append('model', 'whisper-large-v3-turbo');
   const lang = incoming.get('lang');
   if (typeof lang === 'string' && lang.trim()) {
     forward.append('language', lang.trim().slice(0, 2));
   }
 
-  const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+  const res = await fetchWithTimeout('https://api.groq.com/openai/v1/audio/transcriptions', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${groqKey}`,
     },
     body: forward,
-  });
+  }, 10000);
 
   if (!res.ok) {
     return new Response(JSON.stringify({ error: `Groq Whisper HTTP ${res.status}` }), {

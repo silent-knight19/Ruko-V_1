@@ -15,6 +15,8 @@ export interface TtsStatus {
 let kokoroInstance: any = null;
 let kokoroLoadPromise: Promise<unknown> | null = null;
 let activeAudio: HTMLAudioElement | null = null;
+let activeCleanup: (() => void) | null = null;
+let speechSeqId = 0;
 
 type Listener = (status: TtsStatus) => void;
 const listeners = new Set<Listener>();
@@ -95,6 +97,7 @@ export async function initKokoro(): Promise<boolean> {
 }
 
 export function stopSpeaking() {
+  speechSeqId += 1;
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     window.speechSynthesis.cancel();
   }
@@ -102,34 +105,48 @@ export function stopSpeaking() {
     activeAudio.pause();
     activeAudio = null;
   }
+  if (activeCleanup) {
+    activeCleanup();
+    activeCleanup = null;
+  }
   if (currentStatus.isSpeaking) {
     currentStatus.isSpeaking = false;
     notify();
   }
 }
 
-function playAudioBlob(blob: Blob): Promise<void> {
+function playAudioBlob(blob: Blob, seq: number): Promise<void> {
+  if (seq !== speechSeqId) return Promise.resolve();
   const url = URL.createObjectURL(blob);
   return new Promise<void>((resolve, reject) => {
     const el = new Audio(url);
     activeAudio = el;
-    el.onended = () => {
+    let settled = false;
+    const cleanup = (isCancel = false) => {
+      if (settled) return;
+      settled = true;
       URL.revokeObjectURL(url);
-      activeAudio = null;
+      if (activeAudio === el) activeAudio = null;
+      if (activeCleanup === cancelCleanup) activeCleanup = null;
+      if (isCancel) resolve();
+    };
+    const cancelCleanup = () => cleanup(true);
+    activeCleanup = cancelCleanup;
+
+    el.onended = () => {
+      cleanup();
       currentStatus.isSpeaking = false;
       notify();
       resolve();
     };
     el.onerror = () => {
-      URL.revokeObjectURL(url);
-      activeAudio = null;
+      cleanup();
       currentStatus.isSpeaking = false;
       notify();
       reject(new Error('Audio playback failed'));
     };
     void el.play().catch((err) => {
-      URL.revokeObjectURL(url);
-      activeAudio = null;
+      cleanup();
       currentStatus.isSpeaking = false;
       notify();
       reject(err);
@@ -141,7 +158,7 @@ function playAudioBlob(blob: Blob): Promise<void> {
  * Normalizes punctuation and symbols so TTS engines pause naturally
  * and don't read out slashes, bullets, or dashes literally.
  */
-function normalizeTtsText(raw: string, lang: Language): string {
+export function normalizeTtsText(raw: string, lang: Language): string {
   const joiner = lang === 'hi' ? ' या ' : ' or ';
   return raw
     .replace(/[•⚑✓]/g, ', ')
@@ -175,7 +192,7 @@ function resolveDeepgramModelAndUrl(text: string, lang: Language): {
   };
 }
 
-async function speakWithDeepgramProxy(text: string, lang: Language): Promise<boolean> {
+async function speakWithDeepgramProxy(text: string, lang: Language, seq: number): Promise<boolean> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 7000);
 
@@ -186,7 +203,7 @@ async function speakWithDeepgramProxy(text: string, lang: Language): Promise<boo
       body: JSON.stringify({ text, lang }),
       signal: controller.signal,
     });
-    if (!res.ok) return false;
+    if (!res.ok || seq !== speechSeqId) return false;
 
     const usedModel = res.headers.get('X-Deepgram-Model');
     currentStatus.isSpeaking = true;
@@ -196,7 +213,8 @@ async function speakWithDeepgramProxy(text: string, lang: Language): Promise<boo
     notify();
 
     const blob = await res.blob();
-    await playAudioBlob(blob);
+    if (seq !== speechSeqId) return true;
+    await playAudioBlob(blob, seq);
     return true;
   } catch {
     currentStatus.isSpeaking = false;
@@ -207,10 +225,11 @@ async function speakWithDeepgramProxy(text: string, lang: Language): Promise<boo
   }
 }
 
-async function speakWithDeepgram(text: string, lang: Language): Promise<boolean> {
-  if (await speakWithDeepgramProxy(text, lang)) {
+async function speakWithDeepgram(text: string, lang: Language, seq: number): Promise<boolean> {
+  if (await speakWithDeepgramProxy(text, lang, seq)) {
     return true;
   }
+  if (seq !== speechSeqId) return true;
 
   const apiKey = import.meta.env.VITE_DEEPGRAM_API_KEY?.trim();
   if (!apiKey) return false;
@@ -241,7 +260,8 @@ async function speakWithDeepgram(text: string, lang: Language): Promise<boolean>
     }
 
     const blob = await res.blob();
-    await playAudioBlob(blob);
+    if (seq !== speechSeqId) return true;
+    await playAudioBlob(blob, seq);
     return true;
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Deepgram TTS failed';
@@ -255,9 +275,9 @@ async function speakWithDeepgram(text: string, lang: Language): Promise<boolean>
   }
 }
 
-async function speakWithKokoro(text: string): Promise<boolean> {
+async function speakWithKokoro(text: string, seq: number): Promise<boolean> {
   const ready = await initKokoro();
-  if (!ready || !kokoroInstance) return false;
+  if (!ready || !kokoroInstance || seq !== speechSeqId) return false;
 
   try {
     currentStatus.isSpeaking = true;
@@ -266,8 +286,9 @@ async function speakWithKokoro(text: string): Promise<boolean> {
 
     // Kokoro-82M-v1.0-ONNX bundles en-us / en-gb voices; 'af_heart' is Grade A.
     const audio = await kokoroInstance.generate(text, { voice: 'af_heart' });
+    if (seq !== speechSeqId) return true;
     const blob = audio.toBlob();
-    await playAudioBlob(blob);
+    await playAudioBlob(blob, seq);
     return true;
   } catch (err) {
     console.warn('Kokoro TTS failed, falling back to Web Speech API:', err);
@@ -327,22 +348,25 @@ export async function speakText(text: string, lang: Language = 'hi'): Promise<vo
   const cleaned = normalizeTtsText(text, lang);
   if (!cleaned) return;
   stopSpeaking();
+  const seq = speechSeqId;
 
   const mode = currentStatus.provider;
 
   if (mode === 'deepgram' || mode === 'auto') {
-    const ok = await speakWithDeepgram(cleaned, lang);
-    if (ok) return;
+    const ok = await speakWithDeepgram(cleaned, lang, seq);
+    if (ok || seq !== speechSeqId) return;
   }
 
   const hasDevanagari = /[\u0900-\u097F]/.test(cleaned);
 
   if (mode === 'kokoro' || (mode === 'auto' && !hasDevanagari)) {
-    const ok = await speakWithKokoro(cleaned);
-    if (ok) return;
+    const ok = await speakWithKokoro(cleaned, seq);
+    if (ok || seq !== speechSeqId) return;
   }
 
-  await speakWithWebSpeech(cleaned, lang);
+  if (seq === speechSeqId) {
+    await speakWithWebSpeech(cleaned, lang);
+  }
 }
 
 export function triggerEmergencyAlert() {

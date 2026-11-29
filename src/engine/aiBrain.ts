@@ -85,7 +85,9 @@ function loadSavedProvider(): AiProvider {
   } catch {
     // Ignore storage errors
   }
-  return hasGroqKey() || hasGeminiKey() ? 'auto' : 'local';
+  // Always default to 'auto' so production server proxies (/api/analyze) are tried
+  // even when VITE_* client keys are intentionally omitted.
+  return 'auto';
 }
 
 let currentStatus: AiStatus = {
@@ -134,24 +136,38 @@ function extractJson(raw: string): AiJsonResponse {
   return JSON.parse(candidate) as AiJsonResponse;
 }
 
-function mergeAiWithLocal(
+export function mergeAiWithLocal(
   ai: AiJsonResponse,
   localBaseline: AnalysisResult,
   source: 'groq' | 'gemini'
 ): AnalysisResult {
-  const verdict =
+  let verdict: VerdictLevel =
     ai.verdict && VALID_VERDICTS.includes(ai.verdict) ? ai.verdict : localBaseline.verdict;
+
+  // Hard-stop safety floor: Cloud AI can NEVER downgrade a local critical verdict
+  if (localBaseline.verdict === 'very_likely_scam') {
+    verdict = 'very_likely_scam';
+  } else if (
+    localBaseline.verdict === 'be_careful' &&
+    verdict === 'no_clear_signs' &&
+    localBaseline.categoriesPresent.some(
+      (c) => c === 'payment' || c === 'sensitive_data' || c === 'remote_access'
+    )
+  ) {
+    verdict = 'be_careful';
+  }
 
   const currentStage =
     ai.currentStage && VALID_STAGES.includes(ai.currentStage)
       ? ai.currentStage
       : localBaseline.currentStage;
 
-  const maxIdx = VALID_STAGES.indexOf(currentStage);
   const reachedStages =
-    verdict === 'no_clear_signs' ? [] : VALID_STAGES.slice(0, Math.max(1, maxIdx + 1));
+    verdict === 'no_clear_signs'
+      ? []
+      : Array.from(new Set([...localBaseline.reachedStages, currentStage]));
 
-  // Map AI-detected phrases to exact indices in maskedTranscript when possible
+  // Map AI-detected phrases to exact indices in maskedTranscript and merge with local flags
   const aiFlags: DetectedFlag[] = [];
   const lowerTranscript = localBaseline.maskedTranscript.toLowerCase();
 
@@ -170,31 +186,54 @@ function mergeAiWithLocal(
     }
   }
 
-  const mergedFlags = aiFlags.length > 0 ? aiFlags : localBaseline.flags;
+  const seenSpans = new Set<string>();
+  const mergedFlags: DetectedFlag[] = [];
+  for (const f of [...localBaseline.flags, ...aiFlags]) {
+    const key = `${f.startIndex}-${f.endIndex}`;
+    if (!seenSpans.has(key)) {
+      seenSpans.add(key);
+      mergedFlags.push(f);
+    }
+  }
+  mergedFlags.sort((a, b) => a.startIndex - b.startIndex);
   const categoriesPresent = Array.from(new Set(mergedFlags.map((f) => f.category)));
 
   const playbookId =
     ai.playbookId === null
-      ? null
+      ? localBaseline.playbookId
       : ai.playbookId && VALID_PLAYBOOKS.includes(ai.playbookId)
       ? ai.playbookId
       : localBaseline.playbookId;
 
+  const rawAiScore =
+    typeof ai.dangerScore === 'number' && !Number.isNaN(ai.dangerScore)
+      ? Math.max(0, Math.min(100, Math.round(ai.dangerScore)))
+      : localBaseline.dangerScore;
+
+  // Preserve local danger score floor when local detected a high-risk verdict
+  const dangerScore =
+    localBaseline.verdict === 'very_likely_scam'
+      ? Math.max(rawAiScore, localBaseline.dangerScore)
+      : rawAiScore;
+
   return {
     ...localBaseline,
     verdict,
-    dangerScore:
-      typeof ai.dangerScore === 'number' && !Number.isNaN(ai.dangerScore)
-        ? Math.max(0, Math.min(100, Math.round(ai.dangerScore)))
-        : localBaseline.dangerScore,
+    dangerScore,
     playbookId,
     currentStage,
     reachedStages,
     flags: mergedFlags,
     categoriesPresent:
       categoriesPresent.length > 0 ? categoriesPresent : localBaseline.categoriesPresent,
-    reasonHi: ai.reasonHi?.trim() || localBaseline.reasonHi,
-    reasonEn: ai.reasonEn?.trim() || localBaseline.reasonEn,
+    reasonHi:
+      verdict === 'very_likely_scam' && ai.verdict !== 'very_likely_scam'
+        ? localBaseline.reasonHi
+        : ai.reasonHi?.trim() || localBaseline.reasonHi,
+    reasonEn:
+      verdict === 'very_likely_scam' && ai.verdict !== 'very_likely_scam'
+        ? localBaseline.reasonEn
+        : ai.reasonEn?.trim() || localBaseline.reasonEn,
     nextPredictionHi: ai.nextPredictionHi?.trim() || localBaseline.nextPredictionHi,
     nextPredictionEn: ai.nextPredictionEn?.trim() || localBaseline.nextPredictionEn,
     aiSource: source,
@@ -321,8 +360,11 @@ async function callGemini(
  * - 'gemini': Gemini -> Local
  * - 'local': Local Deterministic Engine only (Zero cloud calls)
  */
+let activeAnalysisSeq = 0;
+
 export async function analyzeWithAiBrain(rawText: string): Promise<AnalysisResult> {
   const startedAt = performance.now();
+  const reqSeq = ++activeAnalysisSeq;
   // Always mask PII locally before any cloud call
   const localBaseline = analyzeTranscript(rawText);
   localBaseline.aiSource = 'local';
@@ -395,8 +437,10 @@ export async function analyzeWithAiBrain(rawText: string): Promise<AnalysisResul
     }
     return localBaseline;
   } finally {
-    currentStatus.isAnalyzing = false;
-    notify();
+    if (activeAnalysisSeq === reqSeq) {
+      currentStatus.isAnalyzing = false;
+      notify();
+    }
   }
 }
 

@@ -130,7 +130,7 @@ export function LiveGuardian({
     listenerRef.current = listener;
 
     listener.start(
-      { lang: 'hi-IN', continuous: true, autoRestart: true },
+      { lang: lang === 'hi' ? 'hi-IN' : 'en-IN', continuous: true, autoRestart: true },
       {
         onTranscript: (text) => {
           setTranscript(text);
@@ -197,11 +197,11 @@ export function LiveGuardian({
 
   return (
     <div className="space-y-4">
-      {/* Privacy notice (Workflow B step 2) */}
+      {/* Privacy & two-device speakerphone notice */}
       <div className="rounded-2xl border-2 border-[#D6CFC4] bg-[#F2ECE1] px-4 py-3 text-sm font-semibold text-stone-800">
         {lang === 'hi'
-          ? 'Ruko स्पीकरफोन सुनेगा। कुछ भी रिकॉर्ड या सेव नहीं होता। टिप: एक ही फोन पर कॉल हो तो स्पीकर ऑन रखें या नीचे डेमो कॉल चलाएं।'
-          : 'Ruko listens to speakerphone only. Nothing is recorded or stored. Tip: Keep the call on speaker, or use a simulated call below.'}
+          ? 'प्रायोगिक स्पीकरफोन मोड — दूसरे पास वाले फोन से स्पीकर पर सबसे अच्छा काम करता है। Ruko कोई ऑडियो सेव नहीं करता।'
+          : 'Experimental speakerphone mode — works best on a nearby second device. Ruko stores no audio. Simulated calls are below.'}
       </div>
 
       {/* Full-screen style Red Takeover Banner when threshold crossed */}
@@ -221,15 +221,16 @@ export function LiveGuardian({
 
           <div className="mt-4 space-y-2">
             {sayLines.slice(0, 2).map((line) => {
-              const hiText = gender === 'male' ? line.maleHi : line.femaleHi;
+              const lineText = lang === 'hi' ? (gender === 'male' ? line.maleHi : line.femaleHi) : line.en;
               return (
                 <button
+                  type="button"
                   key={line.id}
-                  onClick={() => speakText(hiText, 'hi')}
-                  className="flex w-full items-center justify-between gap-3 rounded-2xl bg-white p-4 text-left text-stone-900 shadow-md hover:bg-red-50"
+                  onClick={() => speakText(lineText, lang)}
+                  className="flex min-h-[56px] w-full items-center justify-between gap-3 rounded-2xl bg-white p-4 text-left text-stone-900 shadow-md hover:bg-red-50"
                 >
-                  <span className="text-lg font-extrabold">{hiText}</span>
-                  <Volume2 className="h-6 w-6 shrink-0 text-red-700" />
+                  <span className="text-lg font-extrabold">{lineText}</span>
+                  <Volume2 className="h-6 w-6 shrink-0 text-red-700" aria-hidden="true" />
                 </button>
               );
             })}

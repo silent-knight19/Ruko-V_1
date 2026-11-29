@@ -52,19 +52,24 @@ export function isSttSupported(): boolean {
 }
 
 async function transcribeViaWhisper(blob: Blob, lang: string): Promise<string> {
+  const ext = blob.type.includes('mp4') ? 'mp4' : blob.type.includes('ogg') ? 'ogg' : 'webm';
   const form = new FormData();
-  form.append('audio', blob, 'speech.webm');
+  form.append('audio', blob, `speech.${ext}`);
   form.append('lang', lang);
 
-  // 1. Try secure serverless proxy (/api/stt)
+  // 1. Try secure serverless proxy (/api/stt) with timeout
+  const proxyCtrl = new AbortController();
+  const proxyTimer = window.setTimeout(() => proxyCtrl.abort(), 10000);
   try {
-    const res = await fetch('/api/stt', { method: 'POST', body: form });
+    const res = await fetch('/api/stt', { method: 'POST', body: form, signal: proxyCtrl.signal });
     if (res.ok) {
       const data = (await res.json()) as { text?: string };
       return data.text?.trim() || '';
     }
   } catch {
     // Fall through to local dev key
+  } finally {
+    window.clearTimeout(proxyTimer);
   }
 
   // 2. Local dev fallback if VITE_GROQ_API_KEY is set
@@ -72,18 +77,27 @@ async function transcribeViaWhisper(blob: Blob, lang: string): Promise<string> {
   if (!groqKey) return '';
 
   const directForm = new FormData();
-  directForm.append('file', blob, 'speech.webm');
+  directForm.append('file', blob, `speech.${ext}`);
   directForm.append('model', 'whisper-large-v3-turbo');
   directForm.append('language', lang.slice(0, 2));
 
-  const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${groqKey}` },
-    body: directForm,
-  });
-  if (!res.ok) return '';
-  const data = (await res.json()) as { text?: string };
-  return data.text?.trim() || '';
+  const directCtrl = new AbortController();
+  const directTimer = window.setTimeout(() => directCtrl.abort(), 10000);
+  try {
+    const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${groqKey}` },
+      body: directForm,
+      signal: directCtrl.signal,
+    });
+    if (!res.ok) return '';
+    const data = (await res.json()) as { text?: string };
+    return data.text?.trim() || '';
+  } catch {
+    return '';
+  } finally {
+    window.clearTimeout(directTimer);
+  }
 }
 
 export class VoiceListener {
@@ -286,13 +300,21 @@ export class VoiceListener {
           this.mediaRecorder = null;
           if (this.aborted || this.endFired) return;
 
-          const audioBlob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
-          const text = await transcribeViaWhisper(audioBlob, options.lang ?? 'hi');
-          if (!this.aborted && !this.endFired) {
-            if (text) callbacks.onTranscript(text, true);
-            this.endFired = true;
-            this.active = false;
-            callbacks.onEnd();
+          try {
+            const audioBlob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+            const text = await transcribeViaWhisper(audioBlob, options.lang ?? 'hi');
+            if (!this.aborted && !this.endFired) {
+              if (text) callbacks.onTranscript(text, true);
+              this.endFired = true;
+              this.active = false;
+              callbacks.onEnd();
+            }
+          } catch {
+            if (!this.aborted && !this.endFired) {
+              this.endFired = true;
+              this.active = false;
+              callbacks.onError('network');
+            }
           }
         };
 

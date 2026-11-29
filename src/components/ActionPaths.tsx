@@ -323,8 +323,8 @@ export function ActionPaths({
           <span className="rounded-full bg-black/25 px-3 py-1 text-xs font-extrabold uppercase tracking-wide">
             {lang === 'hi' ? 'गोल्डन ऑवर — हर मिनट कीमती है' : 'Golden Hour — Every Minute Counts'}
           </span>
-          <span className="flex items-center gap-1.5 font-mono text-lg font-extrabold">
-            <Timer className="h-5 w-5" />
+          <span className="flex items-center gap-1.5 font-mono text-lg font-extrabold" title={lang === 'hi' ? 'बचाव शुरू हुए समय' : 'Time since recovery started'}>
+            <Timer className="h-5 w-5" aria-hidden="true" />
             {formatTimer(elapsedSec)}
           </span>
         </div>
@@ -415,17 +415,17 @@ export function ActionPaths({
             <button
               type="button"
               onClick={handleCopyEvidence}
-              className="flex min-h-[40px] items-center gap-1.5 rounded-xl bg-stone-900 px-3 py-2 text-xs font-bold text-white"
+              className="flex min-h-[48px] items-center gap-1.5 rounded-xl bg-stone-900 px-4 py-2 text-sm font-bold text-white"
             >
-              <Copy className="h-4 w-4" />
+              <Copy className="h-4 w-4" aria-hidden="true" />
               {copied ? (lang === 'hi' ? 'कॉपी हुआ ✓' : 'Copied ✓') : lang === 'hi' ? 'कॉपी करें' : 'Copy'}
             </button>
             <button
               type="button"
               onClick={handleDownloadEvidence}
-              className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-stone-300 bg-stone-100 px-3 py-2 text-xs font-bold text-stone-900 hover:bg-stone-200"
+              className="flex min-h-[48px] items-center gap-1.5 rounded-xl border border-stone-300 bg-stone-100 px-4 py-2 text-sm font-bold text-stone-900 hover:bg-stone-200"
             >
-              <Download className="h-4 w-4" />
+              <Download className="h-4 w-4" aria-hidden="true" />
               {lang === 'hi' ? 'सेव (.txt)' : 'Save (.txt)'}
             </button>
           </div>

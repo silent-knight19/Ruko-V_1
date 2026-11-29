@@ -65,7 +65,7 @@ const CATEGORY_RULES: CategoryRule[] = [
     labelEn: 'Payment / QR Demand',
     weight: 35,
     patterns: [
-      /\b(upi|safe account|transfer|deposit|fine|penalty|fee|refund|lottery|prize|cashback|qr code|scan|pay|rs\.?|rupees)\b/gi,
+      /\b(safe account|transfer|deposit|fine|penalty|fee|refund|lottery|prize|cashback|qr code|scan|send money|pay now|upi pin|rs\.?\s*\d+)\b/gi,
       /(?:पैसे|रुपये|ट्रांसफर|भेजें|भेजो|जमा|सेफ अकाउंट|क्यूआर|स्कैन|इनाम|लॉटरी|रिफंड|जुर्माना)/gi,
     ],
   },
@@ -92,9 +92,9 @@ const CATEGORY_RULES: CategoryRule[] = [
   },
 ];
 
-// Negation phrases in genuine reminders (e.g. "किसी OTP की जरूरत नहीं है")
+// Negation / safety-advice phrases (e.g. "किसी OTP की जरूरत नहीं", "never share OTP")
 const NEGATED_OTP_PATTERN =
-  /(otp|pin|पैसे|ओटीपी|पिन)\s*(की जरूरत नहीं|नहीं चाहिए|न दें|not required|no need)/gi;
+  /(?:never(?:\s+to)?|do not|don'?t|not to|no need to)\s+(?:share|give|send|tell|enter|ask(?:s|ing)?\s+for)\s+(?:any\s+)?(?:otp|pin|cvv|password|upi\s*pin)|(?:otp|pin|पैसे|ओटीपी|पिन)\s*(?:की जरूरत नहीं|नहीं चाहिए|न दें|मत बताएं|नहीं मांगता|not required|no need)/gi;
 
 export function maskSensitiveInfo(text: string): {
   maskedText: string;
@@ -103,24 +103,39 @@ export function maskSensitiveInfo(text: string): {
   let hadSensitiveData = false;
   let masked = text;
 
-  // Mask 12-digit Aadhaar-like numbers (with optional spaces/dashes)
-  masked = masked.replace(/\b(\d{4}[\s-]?\d{4}[\s-]?\d{4})\b/g, () => {
-    hadSensitiveData = true;
-    return '[XXXX-XXXX-XXXX]';
-  });
-
-  // Mask 16-digit card numbers
-  masked = masked.replace(/\b(\d{4}[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{4})\b/g, () => {
+  // Mask 16-digit card numbers (ASCII or Devanagari digits)
+  masked = masked.replace(/(?<!\d)([0-9०-९]{4}[\s-]?[0-9०-९]{4}[\s-]?[0-9०-९]{4}[\s-]?[0-9०-९]{4})(?!\d)/g, () => {
     hadSensitiveData = true;
     return '[CARD-MASKED]';
   });
 
-  // Mask 4-6 digit numbers when near OTP / PIN keywords
+  // Mask 12-digit Aadhaar-like numbers (ASCII or Devanagari digits)
+  masked = masked.replace(/(?<!\d)([0-9०-९]{4}[\s-]?[0-9०-९]{4}[\s-]?[0-9०-९]{4})(?!\d)/g, () => {
+    hadSensitiveData = true;
+    return '[XXXX-XXXX-XXXX]';
+  });
+
+  // Mask 10-digit Indian mobile numbers (starting 6-9 / ६-९)
+  masked = masked.replace(/(?<!\d)([6-9६-९][0-9०-९]{9})(?!\d)/g, () => {
+    hadSensitiveData = true;
+    return '[PHONE-MASKED]';
+  });
+
+  // Mask 4-6 digit numbers after OTP / PIN / CVV keywords
   masked = masked.replace(
-    /((?:otp|pin|ओटीपी|पिन|code|कोड)\D{0,15})(\b\d{4,6}\b)/gi,
+    /((?:otp|pin|cvv|ओटीपी|पिन|code|कोड)\D{0,15})([0-9०-९]{4,6})(?!\d)/gi,
     (_m, prefix: string) => {
       hadSensitiveData = true;
       return `${prefix}[XXXX]`;
+    }
+  );
+
+  // Mask 4-6 digit numbers before OTP / PIN / CVV keywords (e.g. "123456 is my OTP")
+  masked = masked.replace(
+    /(?<!\d)([0-9०-९]{4,6})(\D{0,15}(?:otp|pin|cvv|ओटीपी|पिन|code|कोड))/gi,
+    (_m, _digits: string, suffix: string) => {
+      hadSensitiveData = true;
+      return `[XXXX]${suffix}`;
     }
   );
 
@@ -131,7 +146,7 @@ function detectPlaybook(text: string, categories: FlagCategory[]): PlaybookId | 
   const lower = text.toLowerCase();
 
   if (
-    /(digital arrest|cbi|ncb|ed|crime branch|money laundering|सीबीआई|डिजिटल अरेस्ट|वारंट|वीडियो कॉल)/i.test(
+    /(\bdigital arrest\b|\bcbi\b|\bncb\b|\bed\b|\bcrime branch\b|\bmoney laundering\b|सीबीआई|डिजिटल अरेस्ट|वारंट|वीडियो कॉल)/i.test(
       lower
     )
   ) {
@@ -175,13 +190,8 @@ function computeStages(categories: FlagCategory[]): {
     reached.push('payment');
   }
 
-  const order: ScriptStage[] = ['hook', 'authority', 'fear', 'isolation', 'payment'];
   const currentStage = reached.length > 0 ? reached[reached.length - 1] : 'hook';
-  // Ensure earlier stages are visually filled up to currentStage
-  const maxIdx = order.indexOf(currentStage);
-  const filled = reached.length > 0 ? order.slice(0, maxIdx + 1) : [];
-
-  return { currentStage, reachedStages: filled };
+  return { currentStage, reachedStages: reached };
 }
 
 export function analyzeTranscript(rawText: string): AnalysisResult {
@@ -189,8 +199,15 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
   const wordCount = maskedText.split(/\s+/).filter(Boolean).length;
   const isShortOrUnclear = wordCount < 4;
 
-  // Strip negated genuine phrases before matching red flags
-  const sanitizedForCheck = maskedText.replace(NEGATED_OTP_PATTERN, ' ');
+  // Find negated safety-advice spans on maskedText directly so indices stay exact
+  const negatedSpans: Array<[number, number]> = [];
+  const negRegex = new RegExp(NEGATED_OTP_PATTERN.source, NEGATED_OTP_PATTERN.flags);
+  let negMatch: RegExpExecArray | null;
+  while ((negMatch = negRegex.exec(maskedText)) !== null) {
+    negatedSpans.push([negMatch.index, negMatch.index + negMatch[0].length]);
+  }
+  const overlapsNegated = (start: number, end: number) =>
+    negatedSpans.some(([ns, ne]) => start < ne && end > ns);
 
   const flags: DetectedFlag[] = [];
   const seenSpans = new Set<string>();
@@ -199,10 +216,11 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
     for (const pattern of rule.patterns) {
       const regex = new RegExp(pattern.source, pattern.flags);
       let match: RegExpExecArray | null;
-      while ((match = regex.exec(sanitizedForCheck)) !== null) {
+      while ((match = regex.exec(maskedText)) !== null) {
         const matchedText = match[0];
         const startIndex = match.index;
         const endIndex = startIndex + matchedText.length;
+        if (overlapsNegated(startIndex, endIndex)) continue;
         const spanKey = `${startIndex}-${endIndex}`;
         if (!seenSpans.has(spanKey)) {
           seenSpans.add(spanKey);
