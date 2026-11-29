@@ -34,6 +34,8 @@ export function LiveGuardian({
   const [isAiChecking, setIsAiChecking] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [alertFired, setAlertFired] = useState(false);
+  const [peakDanger, setPeakDanger] = useState(0);
+  const [confirmedRed, setConfirmedRed] = useState(false);
 
   const listenerRef = useRef<VoiceListener | null>(null);
   const simTimerRef = useRef<number | null>(null);
@@ -57,8 +59,20 @@ export function LiveGuardian({
         }
       : localAnalysis;
 
-  const dangerPct = analysis.dangerScore;
-  const isRedAlert = analysis.verdict === 'very_likely_scam' || dangerPct >= 65;
+  const rawDangerPct = analysis.dangerScore;
+  const dangerPct = Math.max(rawDangerPct, peakDanger);
+  const isRedAlert =
+    confirmedRed || analysis.verdict === 'very_likely_scam' || dangerPct >= 65;
+
+  // Preserve cumulative peak danger and confirmed red verdict across rolling windows
+  useEffect(() => {
+    if (rawDangerPct > peakDanger) {
+      setPeakDanger(rawDangerPct);
+    }
+    if ((analysis.verdict === 'very_likely_scam' || rawDangerPct >= 65) && !confirmedRed) {
+      setConfirmedRed(true);
+    }
+  }, [rawDangerPct, peakDanger, analysis.verdict, confirmedRed]);
 
   // Debounced live AI analysis on a bounded rolling window (max 8 cloud checks/session)
   useEffect(() => {
@@ -129,6 +143,8 @@ export function LiveGuardian({
 
     setErrorMsg(null);
     setAlertFired(false);
+    setPeakDanger(0);
+    setConfirmedRed(false);
     setAiState(null);
     cloudChecksRef.current = 0;
     suppressMicUntilRef.current = 0;
@@ -174,6 +190,8 @@ export function LiveGuardian({
 
     setErrorMsg(null);
     setAlertFired(false);
+    setPeakDanger(0);
+    setConfirmedRed(false);
     setAiState(null);
     cloudChecksRef.current = 0;
     suppressMicUntilRef.current = 0;

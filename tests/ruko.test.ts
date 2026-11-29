@@ -112,13 +112,27 @@ test('masks spoken English/Hindi OTPs (with punctuation & before/after), PAN, an
   assert.equal(res4.hadSensitiveData, true);
   assert.ok(!res4.maskedText.includes('ABCDE1234F'));
   assert.ok(!res4.maskedText.includes('demo@upi'));
+
+  const res5 = maskSensitiveInfo('OTP one-two-three-four-five-six');
+  assert.equal(res5.hadSensitiveData, true);
+  assert.ok(!res5.maskedText.includes('one-two-three-four-five-six'));
 });
 
 test('does not suppress real payment demands paired with passive-notice phrasing', () => {
-  const res = analyzeTranscript(
-    'SBI refund has been credited to your account. Transfer money to process the refund.'
+  assert.equal(
+    analyzeTranscript(
+      'SBI refund has been credited to your account. Transfer money to process the refund.'
+    ).verdict,
+    'very_likely_scam'
   );
-  assert.equal(res.verdict, 'very_likely_scam');
+  assert.equal(
+    analyzeTranscript('SBI refund has been credited to your account. Transfer the amount.').verdict,
+    'very_likely_scam'
+  );
+  assert.equal(
+    analyzeTranscript('SBI refund has been credited to your account. Pay the balance.').verdict,
+    'very_likely_scam'
+  );
 });
 
 test('malformed AI response never crashes mergeAiWithLocal and preserves local safety', () => {

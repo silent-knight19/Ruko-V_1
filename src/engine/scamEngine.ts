@@ -162,9 +162,9 @@ export function maskSensitiveInfo(text: string): {
     }
   );
 
-  // Mask spoken Hindi/English digit sequences after or before OTP/PIN (with optional commas/punctuation)
+  // Mask spoken Hindi/English digit sequences after or before OTP/PIN (with spaces, commas, hyphens, or punctuation)
   const spokenDigitSeq =
-    '(?:(?:शून्य|एक|दो|तीन|चार|पांच|पाँच|छह|सात|आठ|नौ|zero|one|two|three|four|five|six|seven|eight|nine)(?:[\\s,।.!?]+|$)){4,6}';
+    '(?:(?:शून्य|एक|दो|तीन|चार|पांच|पाँच|छह|सात|आठ|नौ|zero|one|two|three|four|five|six|seven|eight|nine)(?:[\\s,।.!?-]+|$)){4,6}';
   masked = masked.replace(
     new RegExp(`((?:otp|pin|ओटीपी|पिन)[^0-9०-९]{0,24}?)(${spokenDigitSeq})`, 'gi'),
     (_m, prefix: string) => {
@@ -322,7 +322,7 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
       nonNegatedText
     );
   const hasExplicitPaymentDemand =
-    /\b(transfer\s+(?:money|amount|now|immediately|rs|₹|\d)|pay\s+(?:now|immediately|fine|fee|rs|₹|\d)|deposit\s+(?:money|amount|now|rs|₹|\d)|send\s+money|qr\s*code|scan|fine|penalty|fee)\b|(?:पैसे\s*(?:भेज|दे|ट्रांसफर|जमा)|रुपये\s*(?:भेज|दे|ट्रांसफर|जमा)|ट्रांसफर\s*(?:करें|करो)|स्कैन|जुर्माना)/i.test(
+    /(?:\b(?:transfer|pay|send|deposit|scan)\b.{0,24}\b(?:money|amount|balance|rs|₹|fee|fine|upi|qr|now|immediately)\b|\b(?:qr\s*code|upi\s*pin)\b|पैसे\s*(?:भेज|दे|ट्रांसफर|जमा)|रुपये\s*(?:भेज|दे|ट्रांसफर|जमा)|ट्रांसफर\s*(?:करें|करो)|स्कैन|जुर्माना)/i.test(
       nonNegatedText
     );
 
