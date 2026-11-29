@@ -19,6 +19,13 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      # Temporary lockfile migration experiment, removed after the verified lockfile is committed.
+      - name: Resolve and validate patched sharp dependency
+        run: |
+          cp package-lock.json /tmp/ruko-original-lock.json
+          npm pkg set overrides.sharp=0.35.5 devDependencies.esbuild=0.25.12
+          npm install --package-lock-only --ignore-scripts
+          node --input-type=module -e 'import fs from "node:fs"; const before=JSON.parse(fs.readFileSync("/tmp/ruko-original-lock.json","utf8")); const after=JSON.parse(fs.readFileSync("package-lock.json","utf8")); const changed=Object.fromEntries(Object.entries(after.packages).filter(([k,v])=>JSON.stringify(v)!==JSON.stringify(before.packages[k]))); const removed=Object.keys(before.packages).filter(k=>!(k in after.packages)); const {packages,...metadata}=after; console.log("RUKO_LOCK_PATCH:"+JSON.stringify({metadata,changed,removed,order:Object.keys(packages)}));'
       - run: npm ci
       - run: npm test
       - run: npm run build
