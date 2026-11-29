@@ -1,5 +1,7 @@
 import { analyzeTranscript } from './scamEngine';
 import type {
+  AiEngineSource,
+  AiProvider,
   AnalysisResult,
   DetectedFlag,
   FlagCategory,
@@ -7,6 +9,16 @@ import type {
   ScriptStage,
   VerdictLevel,
 } from '../types';
+
+export interface AiStatus {
+  provider: AiProvider;
+  lastUsedEngine: AiEngineSource | null;
+  groqConfigured: boolean;
+  geminiConfigured: boolean;
+  isAnalyzing: boolean;
+  lastError?: string;
+  lastLatencyMs?: number;
+}
 
 interface AiJsonResponse {
   verdict?: VerdictLevel;
@@ -19,6 +31,17 @@ interface AiJsonResponse {
   nextPredictionEn?: string;
   detectedPhrases?: Array<{ phrase: string; category: FlagCategory }>;
 }
+
+const VALID_VERDICTS: VerdictLevel[] = ['very_likely_scam', 'be_careful', 'no_clear_signs'];
+const VALID_STAGES: ScriptStage[] = ['hook', 'authority', 'fear', 'isolation', 'payment'];
+const VALID_PLAYBOOKS: PlaybookId[] = [
+  'digital_arrest',
+  'courier_parcel',
+  'bank_kyc',
+  'electricity',
+  'lottery_refund',
+  'family_emergency',
+];
 
 const SYSTEM_PROMPT = `You are Ruko (रुको), a calm, protective Hindi-first scam-detection AI for everyday India.
 Analyze the caller/message transcript (already PII-masked) and return ONLY valid JSON with these exact keys:
@@ -47,26 +70,86 @@ const CATEGORY_LABELS: Record<FlagCategory, { hi: string; en: string }> = {
   remote_access: { hi: 'स्क्रीन शेयर / संदिग्ध लिंक', en: 'Remote Access / Link' },
 };
 
+const hasGroqKey = () => Boolean(import.meta.env.VITE_GROQ_API_KEY?.trim());
+const hasGeminiKey = () => Boolean(import.meta.env.VITE_GEMINI_API_KEY?.trim());
+
+type AiListener = (status: AiStatus) => void;
+const listeners = new Set<AiListener>();
+
+function loadSavedProvider(): AiProvider {
+  try {
+    const saved = localStorage.getItem('ruko_ai_provider');
+    if (saved === 'auto' || saved === 'groq' || saved === 'gemini' || saved === 'local') {
+      return saved;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return hasGroqKey() || hasGeminiKey() ? 'auto' : 'local';
+}
+
+let currentStatus: AiStatus = {
+  provider: loadSavedProvider(),
+  lastUsedEngine: null,
+  groqConfigured: hasGroqKey(),
+  geminiConfigured: hasGeminiKey(),
+  isAnalyzing: false,
+};
+
+function notify() {
+  for (const fn of listeners) fn({ ...currentStatus });
+}
+
+export function subscribeAiStatus(fn: AiListener): () => void {
+  listeners.add(fn);
+  fn({ ...currentStatus });
+  return () => listeners.delete(fn);
+}
+
+export function getAiProvider(): AiProvider {
+  return currentStatus.provider;
+}
+
+export function setAiProvider(provider: AiProvider) {
+  currentStatus.provider = provider;
+  currentStatus.lastError = undefined;
+  try {
+    localStorage.setItem('ruko_ai_provider', provider);
+  } catch {
+    // Ignore storage errors
+  }
+  notify();
+}
+
+export function toggleCloudAi(): AiProvider {
+  const next: AiProvider = currentStatus.provider === 'local' ? 'auto' : 'local';
+  setAiProvider(next);
+  return next;
+}
+
+function extractJson(raw: string): AiJsonResponse {
+  const trimmed = raw.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  const candidate = fenced ? fenced[1].trim() : trimmed;
+  return JSON.parse(candidate) as AiJsonResponse;
+}
+
 function mergeAiWithLocal(
   ai: AiJsonResponse,
   localBaseline: AnalysisResult,
   source: 'groq' | 'gemini'
 ): AnalysisResult {
-  const validVerdicts: VerdictLevel[] = ['very_likely_scam', 'be_careful', 'no_clear_signs'];
   const verdict =
-    ai.verdict && validVerdicts.includes(ai.verdict) ? ai.verdict : localBaseline.verdict;
+    ai.verdict && VALID_VERDICTS.includes(ai.verdict) ? ai.verdict : localBaseline.verdict;
 
-  const validStages: ScriptStage[] = ['hook', 'authority', 'fear', 'isolation', 'payment'];
   const currentStage =
-    ai.currentStage && validStages.includes(ai.currentStage)
+    ai.currentStage && VALID_STAGES.includes(ai.currentStage)
       ? ai.currentStage
       : localBaseline.currentStage;
 
-  const maxIdx = validStages.indexOf(currentStage);
+  const maxIdx = VALID_STAGES.indexOf(currentStage);
   const reachedStages =
-    verdict === 'no_clear_signs' && localBaseline.reachedStages.length === 0
-      ? []
-      : validStages.slice(0, Math.max(1, maxIdx + 1));
+    verdict === 'no_clear_signs' ? [] : VALID_STAGES.slice(0, Math.max(1, maxIdx + 1));
 
   // Map AI-detected phrases to exact indices in maskedTranscript when possible
   const aiFlags: DetectedFlag[] = [];
@@ -90,30 +173,37 @@ function mergeAiWithLocal(
   const mergedFlags = aiFlags.length > 0 ? aiFlags : localBaseline.flags;
   const categoriesPresent = Array.from(new Set(mergedFlags.map((f) => f.category)));
 
+  const playbookId =
+    ai.playbookId === null
+      ? null
+      : ai.playbookId && VALID_PLAYBOOKS.includes(ai.playbookId)
+      ? ai.playbookId
+      : localBaseline.playbookId;
+
   return {
     ...localBaseline,
     verdict,
     dangerScore:
-      typeof ai.dangerScore === 'number'
+      typeof ai.dangerScore === 'number' && !Number.isNaN(ai.dangerScore)
         ? Math.max(0, Math.min(100, Math.round(ai.dangerScore)))
         : localBaseline.dangerScore,
-    playbookId: ai.playbookId !== undefined ? ai.playbookId : localBaseline.playbookId,
+    playbookId,
     currentStage,
     reachedStages,
     flags: mergedFlags,
     categoriesPresent:
       categoriesPresent.length > 0 ? categoriesPresent : localBaseline.categoriesPresent,
-    reasonHi: ai.reasonHi || localBaseline.reasonHi,
-    reasonEn: ai.reasonEn || localBaseline.reasonEn,
-    nextPredictionHi: ai.nextPredictionHi || localBaseline.nextPredictionHi,
-    nextPredictionEn: ai.nextPredictionEn || localBaseline.nextPredictionEn,
+    reasonHi: ai.reasonHi?.trim() || localBaseline.reasonHi,
+    reasonEn: ai.reasonEn?.trim() || localBaseline.reasonEn,
+    nextPredictionHi: ai.nextPredictionHi?.trim() || localBaseline.nextPredictionHi,
+    nextPredictionEn: ai.nextPredictionEn?.trim() || localBaseline.nextPredictionEn,
     aiSource: source,
   };
 }
 
 async function callGroq(maskedText: string, apiKey: string, model: string): Promise<AiJsonResponse> {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 5000);
+  const timer = window.setTimeout(() => controller.abort(), 6000);
 
   try {
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -142,7 +232,7 @@ async function callGroq(maskedText: string, apiKey: string, model: string): Prom
     };
     const raw = data.choices?.[0]?.message?.content;
     if (!raw) throw new Error('Empty Groq response');
-    return JSON.parse(raw) as AiJsonResponse;
+    return extractJson(raw);
   } finally {
     window.clearTimeout(timer);
   }
@@ -154,12 +244,20 @@ async function callGemini(
   model: string
 ): Promise<AiJsonResponse> {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 6000);
+  const timer = window.setTimeout(() => controller.abort(), 7000);
 
   try {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       model
     )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+    const generationConfig: Record<string, unknown> = {
+      temperature: 0.1,
+      responseMimeType: 'application/json',
+    };
+    if (model.includes('2.5')) {
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    }
 
     const res = await fetch(url, {
       method: 'POST',
@@ -167,12 +265,7 @@ async function callGemini(
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
         contents: [{ role: 'user', parts: [{ text: `Transcript: ${maskedText}` }] }],
-        generationConfig: {
-          temperature: 0.1,
-          responseMimeType: 'application/json',
-          // Low-thinking setting for fast real-time scam analysis
-          thinkingConfig: { thinkingBudget: 0 },
-        },
+        generationConfig,
       }),
       signal: controller.signal,
     });
@@ -185,50 +278,100 @@ async function callGemini(
     };
     const raw = data.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!raw) throw new Error('Empty Gemini response');
-    return JSON.parse(raw) as AiJsonResponse;
+    return extractJson(raw);
   } finally {
     window.clearTimeout(timer);
   }
 }
 
 /**
- * Runs Ruko's AI Brain waterfall:
- * 1. Groq (Primary)
- * 2. Gemini with low thinking setting (Fallback 1)
- * 3. Deterministic Zero-Key Engine (Offline Fallback 2)
+ * Runs Ruko's AI Brain waterfall according to the selected provider mode:
+ * - 'auto': Groq (Primary) -> Gemini (Fallback 1) -> Local Deterministic Engine (Fallback 2)
+ * - 'groq': Groq -> Local
+ * - 'gemini': Gemini -> Local
+ * - 'local': Local Deterministic Engine only (Zero cloud calls)
  */
 export async function analyzeWithAiBrain(rawText: string): Promise<AnalysisResult> {
+  const startedAt = performance.now();
   // Always mask PII locally before any cloud call
   const localBaseline = analyzeTranscript(rawText);
   localBaseline.aiSource = 'local';
 
-  if (localBaseline.isShortOrUnclear) {
+  if (localBaseline.isShortOrUnclear || currentStatus.provider === 'local') {
+    currentStatus.lastUsedEngine = 'local';
+    currentStatus.lastLatencyMs = Math.round(performance.now() - startedAt);
+    notify();
     return localBaseline;
   }
 
-  const groqKey = import.meta.env.VITE_GROQ_API_KEY?.trim();
-  const groqModel = import.meta.env.VITE_GROQ_MODEL?.trim() || 'llama-3.3-70b-versatile';
+  currentStatus.isAnalyzing = true;
+  currentStatus.lastError = undefined;
+  notify();
 
-  if (groqKey) {
-    try {
-      const groqJson = await callGroq(localBaseline.maskedTranscript, groqKey, groqModel);
-      return mergeAiWithLocal(groqJson, localBaseline, 'groq');
-    } catch (err) {
-      console.warn('Groq primary failed, falling back to Gemini:', err);
+  const tryGroq = currentStatus.provider === 'auto' || currentStatus.provider === 'groq';
+  const tryGemini = currentStatus.provider === 'auto' || currentStatus.provider === 'gemini';
+  const errors: string[] = [];
+
+  try {
+    const groqKey = import.meta.env.VITE_GROQ_API_KEY?.trim();
+    const groqModel = import.meta.env.VITE_GROQ_MODEL?.trim() || 'openai/gpt-oss-120b';
+
+    if (tryGroq && groqKey) {
+      try {
+        const groqJson = await callGroq(localBaseline.maskedTranscript, groqKey, groqModel);
+        currentStatus.lastUsedEngine = 'groq';
+        currentStatus.lastLatencyMs = Math.round(performance.now() - startedAt);
+        return mergeAiWithLocal(groqJson, localBaseline, 'groq');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Groq failed';
+        errors.push(msg);
+        console.warn('Groq failed, checking fallback:', err);
+      }
+    } else if (currentStatus.provider === 'groq' && !groqKey) {
+      errors.push('Groq key not set');
     }
-  }
 
-  const geminiKey = import.meta.env.VITE_GEMINI_API_KEY?.trim();
-  const geminiModel = import.meta.env.VITE_GEMINI_MODEL?.trim() || 'gemini-2.5-flash';
+    const geminiKey = import.meta.env.VITE_GEMINI_API_KEY?.trim();
+    const geminiModel = import.meta.env.VITE_GEMINI_MODEL?.trim() || 'gemini-2.5-flash-lite';
 
-  if (geminiKey) {
-    try {
-      const geminiJson = await callGemini(localBaseline.maskedTranscript, geminiKey, geminiModel);
-      return mergeAiWithLocal(geminiJson, localBaseline, 'gemini');
-    } catch (err) {
-      console.warn('Gemini fallback failed, using local deterministic engine:', err);
+    if (tryGemini && geminiKey) {
+      try {
+        const geminiJson = await callGemini(localBaseline.maskedTranscript, geminiKey, geminiModel);
+        currentStatus.lastUsedEngine = 'gemini';
+        currentStatus.lastLatencyMs = Math.round(performance.now() - startedAt);
+        return mergeAiWithLocal(geminiJson, localBaseline, 'gemini');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Gemini failed';
+        errors.push(msg);
+        console.warn('Gemini failed, using local deterministic engine:', err);
+      }
+    } else if (currentStatus.provider === 'gemini' && !geminiKey) {
+      errors.push('Gemini key not set');
     }
-  }
 
-  return localBaseline;
+    currentStatus.lastUsedEngine = 'local';
+    currentStatus.lastLatencyMs = Math.round(performance.now() - startedAt);
+    if (errors.length > 0) {
+      currentStatus.lastError = errors.join(' → ');
+    }
+    return localBaseline;
+  } finally {
+    currentStatus.isAnalyzing = false;
+    notify();
+  }
+}
+
+export async function testAiConnection(): Promise<{
+  engine: AiEngineSource;
+  latencyMs: number;
+  error?: string;
+}> {
+  const res = await analyzeWithAiBrain(
+    'Hello, this is CBI Cyber Cell calling. Your Aadhaar is linked to a parcel, transfer money via UPI immediately to avoid digital arrest.'
+  );
+  return {
+    engine: res.aiSource || 'local',
+    latencyMs: currentStatus.lastLatencyMs ?? 0,
+    error: currentStatus.lastError,
+  };
 }

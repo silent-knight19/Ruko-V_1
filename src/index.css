@@ -1,9 +1,38 @@
 @import "tailwindcss";
 
+:root {
+  --surface-page: #faf7f2;
+  --surface-card: #ffffff;
+  --surface-subtle: #f2ece1;
+  --border-crisp: #d6cfc4;
+  --ink-primary: #1c1917;
+  --ink-secondary: #44403c;
+  --brand-danger: #b91c1c;
+  --brand-danger-hover: #991b1b;
+  --brand-trust: #065f46;
+  --brand-warn: #b45309;
+}
+
 @layer base {
+  html {
+    font-size: 16px;
+  }
+
   body {
     font-family: "Noto Sans Devanagari", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    background-color: var(--surface-page);
+    color: var(--ink-primary);
+    line-height: 1.55;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: 3px solid var(--brand-danger);
+    outline-offset: 2px;
   }
 }
 
@@ -37,4 +66,11 @@
 
 .animate-emergency-flash {
   animation: emergency-flash 0.9s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse-ring,
+  .animate-emergency-flash {
+    animation: none;
+  }
 }

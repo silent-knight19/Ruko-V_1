@@ -1,6 +1,7 @@
 export type Language = 'hi' | 'en';
 export type Gender = 'male' | 'female';
 export type TtsProvider = 'auto' | 'deepgram' | 'kokoro' | 'webspeech';
+export type AiProvider = 'auto' | 'groq' | 'gemini' | 'local';
 export type AiEngineSource = 'groq' | 'gemini' | 'local';
 
 export type VerdictLevel = 'very_likely_scam' | 'be_careful' | 'no_clear_signs';

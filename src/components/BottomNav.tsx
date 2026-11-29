@@ -12,37 +12,35 @@ interface BottomNavProps {
 export function BottomNav({ activeTab, onSelectTab, lang }: BottomNavProps) {
   const items: { id: MainTab; labelHi: string; labelEn: string; icon: typeof ShieldCheck }[] = [
     { id: 'check', labelHi: 'जांचें', labelEn: 'Check', icon: ShieldCheck },
-    { id: 'toolkit', labelHi: 'टूलकिट', labelEn: 'Toolkit', icon: Wrench },
-    { id: 'family', labelHi: 'परिवार व सेटिंग', labelEn: 'Family', icon: HeartHandshake },
+    { id: 'toolkit', labelHi: 'सुरक्षा', labelEn: 'Tools', icon: Wrench },
+    { id: 'family', labelHi: 'परिवार', labelEn: 'Family', icon: HeartHandshake },
   ];
 
   return (
     <nav
-      className="fixed bottom-0 left-0 right-0 z-30 border-t border-stone-200 bg-white/95 backdrop-blur"
-      aria-label="Primary Navigation"
+      className="fixed bottom-0 left-0 right-0 z-30 border-t-2 border-[#D6CFC4] bg-[#FAF7F2]/98 px-3 py-2 backdrop-blur md:bottom-5 md:left-1/2 md:right-auto md:w-full md:max-w-lg md:-translate-x-1/2 md:rounded-3xl md:border-2 md:p-2.5 md:shadow-xl"
+      aria-label={lang === 'hi' ? 'मुख्य नेविगेशन' : 'Primary Navigation'}
     >
-      <div className="mx-auto grid max-w-xl grid-cols-3">
+      <div className="mx-auto grid max-w-xl grid-cols-3 gap-2.5">
         {items.map((item) => {
           const Icon = item.icon;
           const isActive = activeTab === item.id;
           return (
             <button
               key={item.id}
+              type="button"
               onClick={() => onSelectTab(item.id)}
-              className={`flex min-h-[64px] flex-col items-center justify-center gap-1 px-2 py-2 text-xs font-extrabold transition ${
+              aria-current={isActive ? 'page' : undefined}
+              className={`flex min-h-[72px] flex-col items-center justify-center gap-1 rounded-2xl border-2 px-2 py-2 text-sm font-extrabold transition active:scale-95 ${
                 isActive
-                  ? 'text-red-700'
-                  : 'text-stone-500 hover:text-stone-900'
+                  ? 'border-red-800 bg-red-700 text-white shadow-md'
+                  : 'border-[#D6CFC4] bg-white text-stone-900 hover:border-stone-500 hover:bg-[#F2ECE1]'
               }`}
             >
-              <span
-                className={`flex h-8 w-12 items-center justify-center rounded-full transition ${
-                  isActive ? 'bg-red-100 text-red-700' : ''
-                }`}
-              >
-                <Icon className="h-5 w-5" />
+              <Icon className="h-6 w-6 shrink-0" aria-hidden="true" />
+              <span className="leading-tight">
+                {lang === 'hi' ? item.labelHi : item.labelEn}
               </span>
-              <span>{lang === 'hi' ? item.labelHi : item.labelEn}</span>
             </button>
           );
         })}

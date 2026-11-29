@@ -9,6 +9,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { DEFAULT_SAY_THIS_LINES, DEMO_SCENARIOS, PLAYBOOKS, SCRIPT_STAGES } from '../data/playbooks';
+import { analyzeWithAiBrain } from '../engine/aiBrain';
 import { analyzeTranscript } from '../engine/scamEngine';
 import type { AnalysisResult, DemoScenario, Gender, Language } from '../types';
 import { VoiceListener, isSttSupported } from '../voice/sttService';
@@ -29,15 +30,62 @@ export function LiveGuardian({
 }: LiveGuardianProps) {
   const [mode, setMode] = useState<'idle' | 'mic' | 'sim'>('idle');
   const [transcript, setTranscript] = useState('');
+  const [aiAnalysis, setAiAnalysis] = useState<AnalysisResult | null>(null);
+  const [isAiChecking, setIsAiChecking] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [alertFired, setAlertFired] = useState(false);
 
   const listenerRef = useRef<VoiceListener | null>(null);
   const simTimerRef = useRef<number | null>(null);
+  const aiDebounceRef = useRef<number | null>(null);
+  const aiRequestIdRef = useRef(0);
 
-  const analysis = analyzeTranscript(transcript);
+  const localAnalysis = analyzeTranscript(transcript);
+  // Prefer AI analysis when available and never downgrade a local critical red alert
+  const analysis: AnalysisResult =
+    aiAnalysis && aiAnalysis.maskedTranscript === localAnalysis.maskedTranscript
+      ? {
+          ...aiAnalysis,
+          dangerScore: Math.max(aiAnalysis.dangerScore, localAnalysis.dangerScore),
+          verdict:
+            localAnalysis.verdict === 'very_likely_scam'
+              ? 'very_likely_scam'
+              : aiAnalysis.verdict,
+        }
+      : localAnalysis;
+
   const dangerPct = analysis.dangerScore;
   const isRedAlert = analysis.verdict === 'very_likely_scam' || dangerPct >= 65;
+
+  // Debounced live AI analysis as transcript grows during active mic/sim call
+  useEffect(() => {
+    const trimmed = transcript.trim();
+    const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
+    if (!trimmed || wordCount < 4) {
+      return;
+    }
+
+    if (aiDebounceRef.current) window.clearTimeout(aiDebounceRef.current);
+    const reqId = ++aiRequestIdRef.current;
+
+    aiDebounceRef.current = window.setTimeout(async () => {
+      setIsAiChecking(true);
+      try {
+        const res = await analyzeWithAiBrain(trimmed);
+        if (aiRequestIdRef.current === reqId) {
+          setAiAnalysis(res);
+        }
+      } finally {
+        if (aiRequestIdRef.current === reqId) {
+          setIsAiChecking(false);
+        }
+      }
+    }, 1500);
+
+    return () => {
+      if (aiDebounceRef.current) window.clearTimeout(aiDebounceRef.current);
+    };
+  }, [transcript]);
 
   // Fire emergency chime + vibration + spoken stop warning once when crossing threshold
   useEffect(() => {
@@ -52,6 +100,7 @@ export function LiveGuardian({
     return () => {
       listenerRef.current?.abort();
       if (simTimerRef.current) window.clearTimeout(simTimerRef.current);
+      if (aiDebounceRef.current) window.clearTimeout(aiDebounceRef.current);
       stopSpeaking();
     };
   }, []);
@@ -68,6 +117,7 @@ export function LiveGuardian({
 
     setErrorMsg(null);
     setAlertFired(false);
+    setAiAnalysis(null);
     setTranscript('');
     setMode('mic');
 
@@ -75,7 +125,7 @@ export function LiveGuardian({
     listenerRef.current = listener;
 
     listener.start(
-      { lang: 'hi-IN', continuous: true, silenceMs: 20000 },
+      { lang: 'hi-IN', continuous: true, autoRestart: true },
       {
         onTranscript: (text) => {
           setTranscript(text);
@@ -109,6 +159,7 @@ export function LiveGuardian({
 
     setErrorMsg(null);
     setAlertFired(false);
+    setAiAnalysis(null);
     setTranscript('');
     setMode('sim');
 
@@ -232,11 +283,22 @@ export function LiveGuardian({
       </div>
 
       {/* Rolling Transcript */}
-      <div className="min-h-[110px] rounded-2xl border border-stone-200 bg-white p-4">
-        <div className="mb-1.5 flex items-center justify-between text-xs font-bold text-stone-500">
+      <div className="min-h-[110px] rounded-2xl border-2 border-[#D6CFC4] bg-white p-4">
+        <div className="mb-1.5 flex items-center justify-between text-xs font-bold text-stone-700">
           <span className="flex items-center gap-1.5">
             {mode !== 'idle' && <Radio className="h-4 w-4 animate-pulse text-red-600" />}
-            {lang === 'hi' ? 'लाइव बातचीत:' : 'Live Transcript:'}
+            {mode === 'mic'
+              ? lang === 'hi'
+                ? 'लाइव सुन रहा है (स्पीकर ऑन रखें):'
+                : 'Listening live (keep on speaker):'
+              : lang === 'hi'
+              ? 'लाइव बातचीत:'
+              : 'Live Transcript:'}
+            {isAiChecking && (
+              <span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-extrabold text-amber-900">
+                {lang === 'hi' ? 'जांच रहा है...' : 'Checking...'}
+              </span>
+            )}
           </span>
           {mode !== 'idle' && (
             <button
@@ -316,15 +378,16 @@ export function LiveGuardian({
             ? 'स्टेज डेमो / बिना माइक के लाइव कॉल टेस्ट करें:'
             : 'Stage-Safe Simulated Live Calls (No Mic Needed):'}
         </div>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           {DEMO_SCENARIOS.slice(0, 4).map((sc) => (
             <button
+              type="button"
               key={sc.id}
               onClick={() => startSimulatedCall(sc)}
-              className="flex items-center justify-between rounded-xl border border-stone-200 bg-stone-50 px-3 py-2.5 text-left text-xs font-bold text-stone-800 hover:border-red-300 hover:bg-red-50"
+              className="flex min-h-[52px] items-center justify-between gap-2 rounded-2xl border-2 border-[#D6CFC4] bg-[#FAF7F2] px-4 py-3 text-left text-sm font-extrabold text-stone-900 hover:border-red-400 hover:bg-red-50"
             >
               <span>{lang === 'hi' ? sc.titleHi : sc.titleEn}</span>
-              <Play className="h-4 w-4 shrink-0 text-red-700" />
+              <Play className="h-5 w-5 shrink-0 text-red-700" aria-hidden="true" />
             </button>
           ))}
         </div>

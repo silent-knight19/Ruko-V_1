@@ -6,6 +6,8 @@ export interface TtsStatus {
   kokoroState: 'idle' | 'loading' | 'ready' | 'error';
   kokoroError?: string;
   deepgramConfigured: boolean;
+  deepgramModel: string;
+  lastError?: string;
   isSpeaking: boolean;
 }
 
@@ -18,12 +20,15 @@ type Listener = (status: TtsStatus) => void;
 const listeners = new Set<Listener>();
 
 const hasDeepgramKey = () => Boolean(import.meta.env.VITE_DEEPGRAM_API_KEY?.trim());
+const getConfiguredDeepgramModel = () =>
+  import.meta.env.VITE_DEEPGRAM_MODEL?.trim() || 'flux-anjali-hi';
 
 let currentStatus: TtsStatus = {
   provider: 'auto',
   lastUsedEngine: null,
   kokoroState: 'idle',
   deepgramConfigured: hasDeepgramKey(),
+  deepgramModel: getConfiguredDeepgramModel(),
   isSpeaking: false,
 };
 
@@ -132,31 +137,68 @@ function playAudioBlob(blob: Blob): Promise<void> {
   });
 }
 
-async function speakWithDeepgram(text: string): Promise<boolean> {
+/**
+ * Normalizes punctuation and symbols so TTS engines pause naturally
+ * and don't read out slashes, bullets, or dashes literally.
+ */
+function normalizeTtsText(raw: string, lang: Language): string {
+  const joiner = lang === 'hi' ? ' या ' : ' or ';
+  return raw
+    .replace(/[•⚑✓]/g, ', ')
+    .replace(/[→←]/g, ' ')
+    .replace(/\s*[—–]+\s*/g, ', ')
+    .replace(/(\S)\s*\/\s*(\S)/g, `$1${joiner}$2`)
+    .replace(/([।.!?])([^\s"'\d])/g, '$1 $2')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function resolveDeepgramModelAndUrl(text: string, lang: Language): {
+  model: string;
+  url: string;
+} {
+  const configured = getConfiguredDeepgramModel();
+  const hasDevanagari = /[\u0900-\u097F]/.test(text);
+  // Use Hindi Flux model for Hindi/Devanagari; use cheaper Aura-2 English model for pure English
+  const model =
+    !hasDevanagari && lang === 'en' && configured.endsWith('-hi')
+      ? 'aura-2-thalia-en'
+      : configured;
+
+  const base = model.startsWith('flux-')
+    ? 'https://api.deepgram.com/v2/speak'
+    : 'https://api.deepgram.com/v1/speak';
+
+  return {
+    model,
+    url: `${base}?model=${encodeURIComponent(model)}`,
+  };
+}
+
+async function speakWithDeepgram(text: string, lang: Language): Promise<boolean> {
   const apiKey = import.meta.env.VITE_DEEPGRAM_API_KEY?.trim();
   if (!apiKey) return false;
 
-  const model = import.meta.env.VITE_DEEPGRAM_MODEL?.trim() || 'aura-2-thalia-en';
+  const { model, url } = resolveDeepgramModelAndUrl(text, lang);
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 5000);
+  const timer = window.setTimeout(() => controller.abort(), 7000);
 
   try {
     currentStatus.isSpeaking = true;
     currentStatus.lastUsedEngine = 'deepgram';
+    currentStatus.deepgramModel = model;
+    currentStatus.lastError = undefined;
     notify();
 
-    const res = await fetch(
-      `https://api.deepgram.com/v1/speak?model=${encodeURIComponent(model)}`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Token ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ text }),
-        signal: controller.signal,
-      }
-    );
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Token ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ text }),
+      signal: controller.signal,
+    });
 
     if (!res.ok) {
       throw new Error(`Deepgram HTTP ${res.status}`);
@@ -166,7 +208,9 @@ async function speakWithDeepgram(text: string): Promise<boolean> {
     await playAudioBlob(blob);
     return true;
   } catch (err) {
-    console.warn('Deepgram TTS failed, falling back to Kokoro:', err);
+    const msg = err instanceof Error ? err.message : 'Deepgram TTS failed';
+    console.warn('Deepgram TTS failed, falling back:', err);
+    currentStatus.lastError = msg;
     currentStatus.isSpeaking = false;
     notify();
     return false;
@@ -244,24 +288,25 @@ function speakWithWebSpeech(text: string, lang: Language): Promise<void> {
  * - Or manual override for side-by-side testing.
  */
 export async function speakText(text: string, lang: Language = 'hi'): Promise<void> {
-  if (!text.trim()) return;
+  const cleaned = normalizeTtsText(text, lang);
+  if (!cleaned) return;
   stopSpeaking();
 
   const mode = currentStatus.provider;
 
   if (mode === 'deepgram' || mode === 'auto') {
-    const ok = await speakWithDeepgram(text);
+    const ok = await speakWithDeepgram(cleaned, lang);
     if (ok) return;
   }
 
-  const hasDevanagari = /[\u0900-\u097F]/.test(text);
+  const hasDevanagari = /[\u0900-\u097F]/.test(cleaned);
 
   if (mode === 'kokoro' || (mode === 'auto' && !hasDevanagari)) {
-    const ok = await speakWithKokoro(text);
+    const ok = await speakWithKokoro(cleaned);
     if (ok) return;
   }
 
-  await speakWithWebSpeech(text, lang);
+  await speakWithWebSpeech(cleaned, lang);
 }
 
 export function triggerEmergencyAlert() {

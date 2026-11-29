@@ -16,6 +16,8 @@ interface CategoryRule {
   patterns: RegExp[];
 }
 
+// Helper note: JS \b only works for ASCII [a-zA-Z0-9_], so Devanagari keywords
+// must be matched in separate patterns without \b.
 const CATEGORY_RULES: CategoryRule[] = [
   {
     category: 'urgency',
@@ -23,7 +25,8 @@ const CATEGORY_RULES: CategoryRule[] = [
     labelEn: 'Urgency / Deadline',
     weight: 15,
     patterns: [
-      /\b(abhi|turant|immediately|urgent|urgently|right now|today only|within \d+ (?:hour|hours|min|mins|minute|minutes)|2 ghante|दो घंटे|अभी|तुरंत|जल्दी|आज रात|5 मिनट|कुछ मिनट)\b/gi,
+      /\b(abhi|turant|immediately|urgent|urgently|right now|today only|within \d+ (?:hour|hours|min|mins|minute|minutes)|2 ghante)\b/gi,
+      /(?:दो घंटे|अभी|तुरंत|जल्दी|आज रात|5 मिनट|कुछ मिनट|इसी वक्त)/gi,
     ],
   },
   {
@@ -32,7 +35,8 @@ const CATEGORY_RULES: CategoryRule[] = [
     labelEn: 'Claimed Authority',
     weight: 20,
     patterns: [
-      /\b(police|cbi|ncb|ed|customs|trai|cyber cell|crime branch|income tax|rbi|sbi|hdfc|icici|fedex|dhl|courthouse|supreme court|police station|head office|पुलिस|सीबीआई|कस्टम|क्राइम ब्रांच|साइबर सेल|बिजली विभाग|बिजली ऑफिस|बैंक|थाने|अधिकारी|इंस्पेक्टर)\b/gi,
+      /\b(police|cbi|ncb|ed|customs|trai|cyber cell|crime branch|income tax|rbi|sbi|hdfc|icici|fedex|dhl|courthouse|supreme court|police station|head office)\b/gi,
+      /(?:पुलिस|सीबीआई|कस्टम|क्राइम ब्रांच|साइबर सेल|बिजली विभाग|बिजली ऑफिस|बैंक|थाने|अधिकारी|इंस्पेक्टर|कोर्ट|सुप्रीम कोर्ट)/gi,
     ],
   },
   {
@@ -41,7 +45,8 @@ const CATEGORY_RULES: CategoryRule[] = [
     labelEn: 'Fear / Legal Threat',
     weight: 25,
     patterns: [
-      /\b(arrest|warrant|digital arrest|money laundering|drugs|illegal|case|fir|jail|court|sim block|account freeze|band ho jayega|kat jayegi|accident|गिरफ्तार|गिरफ्तारी|अरेस्ट|वारंट|केस|जेल|ड्रग्स|अवैध|बंद हो|बंद हो जाएगा|काट दी जाएगी|कनेक्शन|एक्सीडेंट|मुसीबत)\b/gi,
+      /\b(arrest|warrant|digital arrest|money laundering|drugs|illegal|case|fir|jail|court|sim block|account freeze|band ho jayega|kat jayegi|accident)\b/gi,
+      /(?:गिरफ्तार|गिरफ्तारी|अरेस्ट|वारंट|केस|जेल|ड्रग्स|अवैध|बंद हो जाएगा|बंद हो|बंद कर|काट दी जाएगी|कनेक्शन|एक्सीडेंट|मुसीबत|ब्लॉक हो|फ्रीज)/gi,
     ],
   },
   {
@@ -50,7 +55,8 @@ const CATEGORY_RULES: CategoryRule[] = [
     labelEn: 'Isolation / Secrecy',
     weight: 28,
     patterns: [
-      /\b(don'?t tell anyone|do not tell|stay on video|don'?t hang up|mat batana|kisi ko mat|phone mat katna|video call band mat|किसी को मत बताना|किसी से बात मत करना|किसी को फोन मत|वीडियो कॉल|कॉल मत काटना|बंद मत करना)\b/gi,
+      /\b(don'?t tell anyone|do not tell|stay on video|don'?t hang up|mat batana|kisi ko mat|phone mat katna|video call band mat)\b/gi,
+      /(?:किसी को मत बताना|किसी से बात मत करना|किसी को फोन मत|वीडियो कॉल|कॉल मत काटना|बंद मत करना|फोन मत काटना)/gi,
     ],
   },
   {
@@ -59,7 +65,8 @@ const CATEGORY_RULES: CategoryRule[] = [
     labelEn: 'Payment / QR Demand',
     weight: 35,
     patterns: [
-      /\b(upi|safe account|transfer|deposit|fine|penalty|fee|refund|lottery|prize|cashback|qr code|scan|pay|rs\.?|rupees|पैसे|रुपये|ट्रांसफर|भेजें|भेजो|जमा|सेफ अकाउंट|क्यूआर|स्कैन|इनाम|लॉटरी|रिफंड|जुर्माना)\b/gi,
+      /\b(upi|safe account|transfer|deposit|fine|penalty|fee|refund|lottery|prize|cashback|qr code|scan|pay|rs\.?|rupees)\b/gi,
+      /(?:पैसे|रुपये|ट्रांसफर|भेजें|भेजो|जमा|सेफ अकाउंट|क्यूआर|स्कैन|इनाम|लॉटरी|रिफंड|जुर्माना)/gi,
     ],
   },
   {
@@ -68,7 +75,8 @@ const CATEGORY_RULES: CategoryRule[] = [
     labelEn: 'OTP / PIN / Sensitive Data',
     weight: 35,
     patterns: [
-      /\b(otp|pin|upi pin|cvv|password|aadhaar|aadhar|pan card|atm|card number|ओटीपी|पिन|पासवर्ड|आधार|कार्ड नंबर|सीवीवी)\b/gi,
+      /\b(otp|pin|upi pin|cvv|password|aadhaar|aadhar|pan card|atm|card number)\b/gi,
+      /(?:ओटीपी|पिन|पासवर्ड|आधार|कार्ड नंबर|सीवीवी)/gi,
     ],
   },
   {
@@ -77,7 +85,8 @@ const CATEGORY_RULES: CategoryRule[] = [
     labelEn: 'Remote Access / Suspicious Link',
     weight: 35,
     patterns: [
-      /\b(anydesk|teamviewer|quicksupport|rustdesk|screen share|share screen|apk|download app|ऐप डाउनलोड|ऐप इंस्टॉल|स्क्रीन शेयर|कोड बताएं)\b/gi,
+      /\b(anydesk|teamviewer|quicksupport|rustdesk|screen share|share screen|apk|download app)\b/gi,
+      /(?:ऐप डाउनलोड|ऐप इंस्टॉल|स्क्रीन शेयर|कोड बताएं)/gi,
       /(https?:\/\/[^\s]*\.(?:apk|xyz|top|tk|ml|ga|cf)\b|bit\.ly\/[^\s]+|tinyurl\.com\/[^\s]+)/gi,
     ],
   },

@@ -1,15 +1,19 @@
 # Dependencies
 node_modules/
 
-# Build outputs
+# Build outputs & caches
 dist/
 dist-ssr/
 *.local
+*.tsbuildinfo
+.vite/
+.cache/
+coverage/
 
-# Environment files
+# Environment & secrets
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 
 # Logs
 logs/
@@ -19,9 +23,22 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# OS & Editor
+# AI / Agent local tooling
+.agent/
+.claude/
+.codex/
+
+# Python caches (e.g. local skill scripts)
+__pycache__/
+*.py[cod]
+
+# OS, Editor & backups
 .DS_Store
+Thumbs.db
 .vscode/
 .idea/
 *.swp
 *.swo
+*.bak
+*.tmp
+*.temp

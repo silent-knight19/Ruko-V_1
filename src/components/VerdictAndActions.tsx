@@ -72,29 +72,21 @@ export function VerdictAndActions({
                   {lang === 'hi' ? playbook.titleHi : playbook.titleEn}
                 </div>
               )}
-              {analysis.aiSource && (
-                <div className="mt-1 ml-1.5 inline-block rounded-full bg-white/20 px-2.5 py-0.5 text-[11px] font-bold uppercase">
-                  {analysis.aiSource === 'groq'
-                    ? 'Groq AI'
-                    : analysis.aiSource === 'gemini'
-                    ? 'Gemini AI'
-                    : 'Offline Engine'}
-                </div>
-              )}
             </div>
           </div>
           <button
+            type="button"
             onClick={() => speakText(`${title}. ${reason}`, lang)}
-            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/20 hover:bg-white/30"
-            aria-label="Read verdict aloud"
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/25 hover:bg-white/35"
+            aria-label={lang === 'hi' ? 'फैसला सुनें' : 'Read verdict aloud'}
           >
-            <Volume2 className="h-6 w-6" />
+            <Volume2 className="h-6 w-6" aria-hidden="true" />
           </button>
         </div>
 
-        <p className="mt-4 text-lg font-medium leading-snug text-white/95">{reason}</p>
+        <p className="mt-4 text-lg font-medium leading-relaxed text-white/95 sm:text-xl">{reason}</p>
 
-        <p className="mt-3 border-t border-white/20 pt-2.5 text-xs font-semibold text-white/85">
+        <p className="mt-3 border-t border-white/25 pt-3 text-sm font-semibold text-white/90">
           {lang === 'hi'
             ? 'यह सलाह है, पक्का फ़ैसला नहीं। शक हो तो 1930 पर बात करें।'
             : 'This is guidance, not a final verdict. If unsure, call 1930.'}
