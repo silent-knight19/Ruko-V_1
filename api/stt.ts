@@ -85,3 +85,12 @@ async function handle(req: Request): Promise<Response> {
     headers: { 'Content-Type': 'application/json' },
   });
 }
+
+// The Edge runtime requires a default export. All response paths receive the same privacy headers.
+export default async function handler(req: Request): Promise<Response> {
+  try {
+    return secureApiResponse(await handle(req));
+  } catch {
+    return secureApiResponse(jsonError('Upstream service unavailable', 502));
+  }
+}
