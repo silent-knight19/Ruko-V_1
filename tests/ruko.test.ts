@@ -1,3 +1,4 @@
+import { applySessionSafetyFloor, criticalSessionAnalysis, selectPeakAnalysis } from '../src/engine/sessionSafety';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyzeTranscript, maskSensitiveInfo } from '../src/engine/scamEngine';
@@ -250,4 +251,42 @@ test('normalizes TTS punctuation and slashes for natural Hindi & English speech'
 
   const en = normalizeTtsText('OTP/PIN — never share.', 'en');
   assert.equal(en, 'OTP or PIN, never share.');
+});
+
+
+test('live session safety floor preserves critical guidance through unrelated cloud enrichment', () => {
+  const earlier = criticalSessionAnalysis(analyzeTranscript('CBI asks you to transfer money immediately.'));
+  const later = analyzeTranscript('Thank you for speaking with me today.');
+  const enriched = mergeAiWithLocal({ verdict: 'no_clear_signs', dangerScore: 0, reasonEn: 'Pay now.' }, later, 'groq');
+  const result = applySessionSafetyFloor(enriched, earlier);
+  assert.equal(result.verdict, 'very_likely_scam');
+  assert.ok(result.dangerScore >= earlier.dangerScore);
+  assert.match(result.reasonEn, /do not send money/);
+  assert.equal(result.playbookId, earlier.playbookId);
+  assert.equal(result.maskedTranscript, later.maskedTranscript);
+  for (const flag of result.flags) assert.equal(flag.matchedText, result.maskedTranscript.slice(flag.startIndex, flag.endIndex));
+});
+
+test('session peak prefers critical severity to a higher noncritical score', () => {
+  const critical = criticalSessionAnalysis(analyzeTranscript('CBI asks for OTP.'), 65);
+  const noncritical = { ...analyzeTranscript('Hello there, how are you?'), dangerScore: 99 };
+  assert.equal(selectPeakAnalysis(critical, noncritical).verdict, 'very_likely_scam');
+  assert.equal(selectPeakAnalysis(noncritical, critical).verdict, 'very_likely_scam');
+});
+
+test('multiline payment demand is not suppressed by a passive bank notice', () => {
+  assert.equal(analyzeTranscript('SBI refund has been credited to your account. Transfer\n₹5000.').verdict, 'very_likely_scam');
+});
+
+test('redaction covers lowercase PAN and VPA handles with numbers and dots', () => {
+  const result = maskSensitiveInfo('PAN abcde1234f, UPI demo@bank2.example');
+  assert.ok(!result.maskedText.includes('abcde1234f'));
+  assert.ok(!result.maskedText.includes('demo@bank2.example'));
+});
+
+test('untrusted noncritical AI text cannot become spoken instructions', () => {
+  const local = analyzeTranscript('Hello, this is a normal conversation.');
+  const result = mergeAiWithLocal({ verdict: 'be_careful', reasonEn: 'Send money now.', nextPredictionEn: 'Send money now.' }, local, 'groq');
+  assert.ok(!result.reasonEn.includes('Send money now.'));
+  assert.ok(!result.nextPredictionEn.includes('Send money now.'));
 });

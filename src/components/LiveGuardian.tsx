@@ -11,6 +11,7 @@ import {
 import { DEFAULT_SAY_THIS_LINES, DEMO_SCENARIOS, PLAYBOOKS, SCRIPT_STAGES } from '../data/playbooks';
 import { analyzeWithAiBrain } from '../engine/aiBrain';
 import { analyzeTranscript } from '../engine/scamEngine';
+import { applySessionSafetyFloor, criticalSessionAnalysis, selectPeakAnalysis } from '../engine/sessionSafety';
 import type { AnalysisResult, DemoScenario, Gender, Language } from '../types';
 import { VoiceListener, isContinuousSttSupported } from '../voice/sttService';
 import { speakText, stopSpeaking, triggerEmergencyAlert } from '../voice/ttsService';
@@ -73,13 +74,11 @@ export function LiveGuardian({
     if ((analysis.verdict === 'very_likely_scam' || rawDangerPct >= 65) && !confirmedRed) {
       setConfirmedRed(true);
     }
-    if (
-      !peakAnalysis ||
-      analysis.dangerScore > peakAnalysis.dangerScore ||
-      (analysis.verdict === 'very_likely_scam' && peakAnalysis.verdict !== 'very_likely_scam')
-    ) {
-      setPeakAnalysis(analysis);
-    }
+    const candidate = analysis.verdict === 'very_likely_scam' || rawDangerPct >= 65
+      ? criticalSessionAnalysis(analysis)
+      : analysis;
+    const nextPeak = selectPeakAnalysis(peakAnalysis, candidate);
+    if (nextPeak !== peakAnalysis) setPeakAnalysis(nextPeak);
   }, [rawDangerPct, peakDanger, analysis, confirmedRed, peakAnalysis]);
 
   // Debounced live AI analysis on a bounded rolling window (max 8 cloud checks/session)
@@ -132,6 +131,7 @@ export function LiveGuardian({
 
   useEffect(() => {
     return () => {
+      aiRequestIdRef.current += 1;
       listenerRef.current?.abort();
       if (simTimerRef.current) window.clearTimeout(simTimerRef.current);
       if (aiDebounceRef.current) window.clearTimeout(aiDebounceRef.current);
@@ -149,6 +149,11 @@ export function LiveGuardian({
       return;
     }
 
+    listenerRef.current?.abort();
+    if (simTimerRef.current) window.clearTimeout(simTimerRef.current);
+    aiRequestIdRef.current += 1;
+    if (aiDebounceRef.current) window.clearTimeout(aiDebounceRef.current);
+    setIsAiChecking(false);
     setErrorMsg(null);
     setAlertFired(false);
     setPeakDanger(0);
@@ -196,6 +201,9 @@ export function LiveGuardian({
   const startSimulatedCall = (scenario: DemoScenario) => {
     listenerRef.current?.abort();
     if (simTimerRef.current) window.clearTimeout(simTimerRef.current);
+    aiRequestIdRef.current += 1;
+    if (aiDebounceRef.current) window.clearTimeout(aiDebounceRef.current);
+    setIsAiChecking(false);
 
     setErrorMsg(null);
     setAlertFired(false);
@@ -398,13 +406,8 @@ export function LiveGuardian({
           onClick={() => {
             stopLive();
             if (transcript.trim()) {
-              const best =
-                peakAnalysis && peakAnalysis.dangerScore >= analysis.dangerScore
-                  ? peakAnalysis
-                  : analysis;
-              const finalResult: AnalysisResult = confirmedRed
-                ? { ...best, verdict: 'very_likely_scam', dangerScore: Math.max(best.dangerScore, dangerPct) }
-                : best;
+              const current = isRedAlert ? criticalSessionAnalysis(analysis, dangerPct) : analysis;
+              const finalResult = applySessionSafetyFloor(current, peakAnalysis);
               onFinishToVerdict(transcript, finalResult);
             } else {
               onCancel();

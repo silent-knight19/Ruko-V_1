@@ -29,6 +29,7 @@ import { VerdictAndActions } from './components/VerdictAndActions';
 import { DEMO_SCENARIOS } from './data/playbooks';
 import { analyzeWithAiBrain } from './engine/aiBrain';
 import { analyzeTranscript, maskSensitiveInfo } from './engine/scamEngine';
+import { applySessionSafetyFloor } from './engine/sessionSafety';
 import type {
   AnalysisResult,
   AppScreen,
@@ -231,28 +232,7 @@ export function App() {
   const runAnalysis = async (inputText: string, sessionFloor?: AnalysisResult) => {
     const mySession = ++analysisSessionRef.current;
     const localBaseline = analyzeTranscript(inputText);
-    const effectiveBaseline: AnalysisResult =
-      sessionFloor &&
-      (sessionFloor.verdict === 'very_likely_scam' ||
-        sessionFloor.dangerScore > localBaseline.dangerScore)
-        ? {
-            ...localBaseline,
-            verdict:
-              sessionFloor.verdict === 'very_likely_scam'
-                ? 'very_likely_scam'
-                : localBaseline.verdict,
-            dangerScore: Math.max(localBaseline.dangerScore, sessionFloor.dangerScore),
-            playbookId: localBaseline.playbookId ?? sessionFloor.playbookId,
-            reasonHi:
-              sessionFloor.verdict === 'very_likely_scam'
-                ? sessionFloor.reasonHi
-                : localBaseline.reasonHi,
-            reasonEn:
-              sessionFloor.verdict === 'very_likely_scam'
-                ? sessionFloor.reasonEn
-                : localBaseline.reasonEn,
-          }
-        : localBaseline;
+    const effectiveBaseline = applySessionSafetyFloor(localBaseline, sessionFloor);
     const amountMatch = inputText.match(/(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d{1,2})?|\b[\d,]+\s*(?:रुपये|rupees)\b/i);
     const upiMatch = inputText.match(/\b[a-zA-Z0-9._-]+@[a-zA-Z]{2,}\b/);
     const buildEvidence = (res: AnalysisResult): EvidenceKitData => ({
@@ -290,11 +270,7 @@ export function App() {
       try {
         const enriched = await analyzeWithAiBrain(inputText);
         if (analysisSessionRef.current === mySession) {
-          setAnalysis({
-            ...enriched,
-            verdict: 'very_likely_scam',
-            dangerScore: Math.max(enriched.dangerScore, effectiveBaseline.dangerScore),
-          });
+          setAnalysis(applySessionSafetyFloor(enriched, effectiveBaseline));
         }
       } catch {
         // Local/Live Guardian critical verdict is already shown
@@ -306,10 +282,7 @@ export function App() {
     try {
       const result = await analyzeWithAiBrain(inputText);
       if (analysisSessionRef.current !== mySession) return;
-      const finalResult: AnalysisResult =
-        sessionFloor && sessionFloor.dangerScore > result.dangerScore
-          ? { ...result, dangerScore: sessionFloor.dangerScore }
-          : result;
+      const finalResult = applySessionSafetyFloor(result, sessionFloor);
       setAnalysis(finalResult);
       setChecksCount((c) => c + 1);
       if (finalResult.verdict !== 'no_clear_signs') {

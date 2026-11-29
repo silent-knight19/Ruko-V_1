@@ -216,17 +216,19 @@ export function mergeAiWithLocal(
 
   // Map AI-detected phrases to exact indices in maskedTranscript and merge with local flags
   const aiFlags: DetectedFlag[] = [];
-  const lowerTranscript = localBaseline.maskedTranscript.toLowerCase();
+  const transcript = localBaseline.maskedTranscript;
 
   for (const item of ai.detectedPhrases ?? []) {
-    if (!item?.phrase || !CATEGORY_LABELS[item.category]) continue;
-    const idx = lowerTranscript.indexOf(item.phrase.toLowerCase());
-    if (idx !== -1) {
+    if (!item?.phrase || !Object.hasOwn(CATEGORY_LABELS, item.category)) continue;
+    const escaped = item.phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = new RegExp(escaped, 'iu').exec(transcript);
+    const idx = match?.index ?? -1;
+    if (match && idx !== -1) {
       aiFlags.push({
         category: item.category,
-        matchedText: localBaseline.maskedTranscript.slice(idx, idx + item.phrase.length),
+        matchedText: localBaseline.maskedTranscript.slice(idx, idx + match[0].length),
         startIndex: idx,
-        endIndex: idx + item.phrase.length,
+        endIndex: idx + match[0].length,
         labelHi: CATEGORY_LABELS[item.category].hi,
         labelEn: CATEGORY_LABELS[item.category].en,
       });
@@ -273,26 +275,25 @@ export function mergeAiWithLocal(
     flags: mergedFlags,
     categoriesPresent:
       categoriesPresent.length > 0 ? categoriesPresent : localBaseline.categoriesPresent,
+    // The model is exposed to untrusted caller transcripts; never relay arbitrary instructions.
     reasonHi:
-      localBaseline.verdict === 'very_likely_scam'
+      verdict === localBaseline.verdict
         ? localBaseline.reasonHi
         : verdict === 'very_likely_scam'
         ? 'कॉलर की बातों में खतरे के मजबूत संकेत हैं — तुरंत कॉल काटें, पैसे या OTP न दें।'
-        : ai.reasonHi?.trim() || localBaseline.reasonHi,
+        : verdict === 'be_careful'
+        ? 'संदिग्ध संकेत मिले हैं। परिवार या आधिकारिक नंबर से जांच करें।'
+        : 'कोई साफ संकेत नहीं मिला, पर यह सुरक्षा की गारंटी नहीं है।',
     reasonEn:
-      localBaseline.verdict === 'very_likely_scam'
+      verdict === localBaseline.verdict
         ? localBaseline.reasonEn
         : verdict === 'very_likely_scam'
         ? 'Strong scam signs detected — hang up immediately and do not send money or OTP.'
-        : ai.reasonEn?.trim() || localBaseline.reasonEn,
-    nextPredictionHi:
-      verdict === 'very_likely_scam'
-        ? localBaseline.nextPredictionHi
-        : ai.nextPredictionHi?.trim() || localBaseline.nextPredictionHi,
-    nextPredictionEn:
-      verdict === 'very_likely_scam'
-        ? localBaseline.nextPredictionEn
-        : ai.nextPredictionEn?.trim() || localBaseline.nextPredictionEn,
+        : verdict === 'be_careful'
+        ? 'Suspicious signs detected. Verify independently with family or an official number.'
+        : 'No clear scam signs found, but this is never a guarantee.',
+    nextPredictionHi: localBaseline.nextPredictionHi,
+    nextPredictionEn: localBaseline.nextPredictionEn,
     aiSource: source,
   };
 }
