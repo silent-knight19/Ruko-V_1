@@ -83,6 +83,7 @@ export function ScamDrill({ lang, onBack }: ScamDrillProps) {
   const [selected, setSelected] = useState<DrillScenario | null>(null);
   const [listening, setListening] = useState(false);
   const [spokenReply, setSpokenReply] = useState('');
+  const [shareCopied, setShareCopied] = useState(false);
   const [result, setResult] = useState<{
     passed: boolean;
     spottedFlag: boolean;
@@ -321,21 +322,38 @@ export function ScamDrill({ lang, onBack }: ScamDrillProps) {
               {lang === 'hi' ? 'अगली ड्रिल करें' : 'Try Another Drill'}
             </button>
             <button
-              onClick={() => {
+              type="button"
+              onClick={async () => {
                 const msg =
                   lang === 'hi'
                     ? `मैंने Ruko पर "${selected.titleHi}" स्कैम ड्रिल अभ्यास पूरा किया!`
                     : `I completed the "${selected.titleEn}" scam drill on Ruko!`;
                 if (navigator.share) {
-                  void navigator.share({ title: 'Ruko Scam Drill', text: msg });
-                } else {
-                  void navigator.clipboard.writeText(msg);
+                  try {
+                    await navigator.share({ title: 'Ruko Scam Drill', text: msg });
+                    return;
+                  } catch (err) {
+                    if (err instanceof Error && err.name === 'AbortError') return;
+                  }
+                }
+                try {
+                  await navigator.clipboard.writeText(msg);
+                  setShareCopied(true);
+                  setTimeout(() => setShareCopied(false), 2000);
+                } catch {
+                  // Ignore clipboard failure
                 }
               }}
               className="flex items-center justify-center gap-2 rounded-2xl border-2 border-stone-900 bg-white py-3.5 font-extrabold text-stone-900"
             >
               <Share2 className="h-4 w-4" />
-              {lang === 'hi' ? 'परिवार को बताएं' : 'Share Result'}
+              {shareCopied
+                ? lang === 'hi'
+                  ? 'कॉपी हुआ ✓'
+                  : 'Copied ✓'
+                : lang === 'hi'
+                ? 'परिवार को बताएं'
+                : 'Share Result'}
             </button>
           </div>
         </div>

@@ -4,7 +4,6 @@ import {
   Award,
   Check,
   ChevronDown,
-  ChevronUp,
   FileWarning,
   HeartHandshake,
   Info,
@@ -214,6 +213,8 @@ export function App() {
       if (result.verdict !== 'no_clear_signs') {
         setScamsBlockedCount((c) => c + 1);
       }
+      const amountMatch = inputText.match(/(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d{1,2})?|\b[\d,]+\s*(?:रुपये|rupees)\b/i);
+      const upiMatch = inputText.match(/\b[a-zA-Z0-9._-]+@[a-zA-Z]{2,}\b/);
       setEvidence((prev) => ({
         ...prev,
         callTime:
@@ -221,6 +222,8 @@ export function App() {
           new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
         claimedIdentity:
           prev.claimedIdentity || (result.playbookId ? result.playbookId.replace('_', ' ') : ''),
+        amountLost: prev.amountLost || (amountMatch ? amountMatch[0].trim() : ''),
+        receivingUpiOrAccount: prev.receivingUpiOrAccount || (upiMatch ? upiMatch[0] : ''),
       }));
       setScreen('verdict');
 
@@ -257,14 +260,24 @@ export function App() {
       />
 
       <main className="mx-auto max-w-6xl px-4 pt-6 sm:px-6 lg:px-8">
+        <div
+          key={screen === 'home' ? `home-${activeTab}` : screen}
+          className="animate-screen-enter"
+        >
         {/* ==================== TAB 1: CHECK (CRISIS-FIRST) ==================== */}
         {screen === 'home' && activeTab === 'check' && (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
             {/* Hero Single-Action Card */}
             <div className="rounded-3xl border-2 border-[#D6CFC4] bg-white p-6 text-center shadow-sm sm:p-8 lg:col-span-7">
-              <span className="inline-block rounded-full border border-red-200 bg-red-50 px-3.5 py-1.5 text-xs font-extrabold text-red-900 sm:text-sm">
-                {lang === 'hi' ? '100% मुफ्त • बिना लॉगिन • कोई ऑडियो सेव नहीं' : 'Free • No Login • No Audio Stored'}
-              </span>
+              <div className="flex flex-col items-center">
+                <span className="inline-flex items-center gap-2 rounded-full border border-[#192356]/20 bg-[#192356]/5 px-4 py-1.5 text-sm font-extrabold tracking-wide text-[#192356]">
+                  <img src="/ruko-logo.png" alt="" aria-hidden="true" className="h-5 w-5 object-contain" />
+                  {lang === 'hi' ? 'रुको. बोलो. बचो.' : 'Stop. Speak. Stay Safe.'}
+                </span>
+                <span className="mt-2.5 inline-block rounded-full border border-red-200 bg-red-50 px-3.5 py-1 text-xs font-extrabold text-red-900 sm:text-sm">
+                  {lang === 'hi' ? '100% मुफ्त • बिना लॉगिन • कोई ऑडियो सेव नहीं' : 'Free • No Login • No Audio Stored'}
+                </span>
+              </div>
               <h1 className="mt-4 text-2xl font-extrabold leading-snug text-stone-900 sm:text-3xl">
                 {lang === 'hi'
                   ? 'कॉल पर क्या हुआ? बोलकर बताएं'
@@ -353,47 +366,54 @@ export function App() {
                         : '6 scam playbooks + 2 genuine call examples'}
                     </div>
                   </div>
-                  {showDemos ? (
-                    <ChevronUp className="h-6 w-6 shrink-0 text-stone-700" aria-hidden="true" />
-                  ) : (
-                    <ChevronDown className="h-6 w-6 shrink-0 text-stone-700" aria-hidden="true" />
-                  )}
+                  <ChevronDown
+                    className={`h-6 w-6 shrink-0 text-stone-700 transition-transform duration-300 ${
+                      showDemos ? 'rotate-180' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
                 </button>
 
-                {showDemos && (
-                  <div className="grid grid-cols-1 gap-2.5 border-t-2 border-[#F2ECE1] p-4 sm:grid-cols-2 lg:grid-cols-1">
-                    {DEMO_SCENARIOS.map((sc) => (
-                      <button
-                        type="button"
-                        key={sc.id}
-                        onClick={() => {
-                          setTranscript(sc.fullTranscript);
-                          runAnalysis(sc.fullTranscript);
-                        }}
-                        className={`flex min-h-[64px] items-center justify-between gap-2 rounded-2xl border-2 p-4 text-left transition ${
-                          sc.isScam
-                            ? 'border-red-300 bg-red-50/70 hover:bg-red-100/70'
-                            : 'border-emerald-300 bg-emerald-50/70 hover:bg-emerald-100/70'
-                        }`}
-                      >
-                        <div>
-                          <div className="text-base font-extrabold text-stone-900">
-                            {lang === 'hi' ? sc.titleHi : sc.titleEn}
-                          </div>
-                          <div className="mt-0.5 text-sm font-medium text-stone-700">
-                            {lang === 'hi' ? sc.callerLabelHi : sc.callerLabelEn}
-                          </div>
-                        </div>
-                        <PlayCircle
-                          className={`h-6 w-6 shrink-0 ${
-                            sc.isScam ? 'text-red-700' : 'text-emerald-700'
+                <div
+                  className={`grid transition-[grid-template-rows] duration-300 ease-out ${
+                    showDemos ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'
+                  }`}
+                >
+                  <div className="overflow-hidden">
+                    <div className="grid grid-cols-1 gap-2.5 border-t-2 border-[#F2ECE1] p-4 sm:grid-cols-2 lg:grid-cols-1">
+                      {DEMO_SCENARIOS.map((sc) => (
+                        <button
+                          type="button"
+                          key={sc.id}
+                          onClick={() => {
+                            setTranscript(sc.fullTranscript);
+                            runAnalysis(sc.fullTranscript);
+                          }}
+                          className={`flex min-h-[64px] items-center justify-between gap-2 rounded-2xl border-2 p-4 text-left transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] ${
+                            sc.isScam
+                              ? 'border-red-300 bg-red-50/70 hover:bg-red-100/70'
+                              : 'border-emerald-300 bg-emerald-50/70 hover:bg-emerald-100/70'
                           }`}
-                          aria-hidden="true"
-                        />
-                      </button>
-                    ))}
+                        >
+                          <div>
+                            <div className="text-base font-extrabold text-stone-900">
+                              {lang === 'hi' ? sc.titleHi : sc.titleEn}
+                            </div>
+                            <div className="mt-0.5 text-sm font-medium text-stone-700">
+                              {lang === 'hi' ? sc.callerLabelHi : sc.callerLabelEn}
+                            </div>
+                          </div>
+                          <PlayCircle
+                            className={`h-6 w-6 shrink-0 ${
+                              sc.isScam ? 'text-red-700' : 'text-emerald-700'
+                            }`}
+                            aria-hidden="true"
+                          />
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                )}
+                </div>
               </div>
             </div>
           </div>
@@ -835,6 +855,7 @@ export function App() {
             </ul>
           </div>
         )}
+        </div>
       </main>
 
       {/* Bottom Navigation visible on Home tabs */}

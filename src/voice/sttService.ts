@@ -39,12 +39,57 @@ function getSpeechRecognitionCtor(): (new () => SpeechRecognitionInstance) | nul
   return w.SpeechRecognition || w.webkitSpeechRecognition || null;
 }
 
+function hasMediaRecorderStt(): boolean {
+  return (
+    typeof navigator !== 'undefined' &&
+    Boolean(navigator.mediaDevices?.getUserMedia) &&
+    typeof MediaRecorder !== 'undefined'
+  );
+}
+
 export function isSttSupported(): boolean {
-  return getSpeechRecognitionCtor() !== null;
+  return getSpeechRecognitionCtor() !== null || hasMediaRecorderStt();
+}
+
+async function transcribeViaWhisper(blob: Blob, lang: string): Promise<string> {
+  const form = new FormData();
+  form.append('audio', blob, 'speech.webm');
+  form.append('lang', lang);
+
+  // 1. Try secure serverless proxy (/api/stt)
+  try {
+    const res = await fetch('/api/stt', { method: 'POST', body: form });
+    if (res.ok) {
+      const data = (await res.json()) as { text?: string };
+      return data.text?.trim() || '';
+    }
+  } catch {
+    // Fall through to local dev key
+  }
+
+  // 2. Local dev fallback if VITE_GROQ_API_KEY is set
+  const groqKey = import.meta.env.VITE_GROQ_API_KEY?.trim();
+  if (!groqKey) return '';
+
+  const directForm = new FormData();
+  directForm.append('file', blob, 'speech.webm');
+  directForm.append('model', 'whisper-large-v3-turbo');
+  directForm.append('language', lang.slice(0, 2));
+
+  const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${groqKey}` },
+    body: directForm,
+  });
+  if (!res.ok) return '';
+  const data = (await res.json()) as { text?: string };
+  return data.text?.trim() || '';
 }
 
 export class VoiceListener {
   private recognition: SpeechRecognitionInstance | null = null;
+  private mediaRecorder: MediaRecorder | null = null;
+  private mediaStream: MediaStream | null = null;
   private silenceTimer: number | null = null;
   private maxTimer: number | null = null;
   private restartTimer: number | null = null;
@@ -66,6 +111,9 @@ export class VoiceListener {
   ): boolean {
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
+      if (hasMediaRecorderStt()) {
+        return this.startMediaRecorderFallback(options, callbacks);
+      }
       callbacks.onError('unsupported');
       return false;
     }
@@ -206,9 +254,76 @@ export class VoiceListener {
     return true;
   }
 
+  private startMediaRecorderFallback(
+    options: { lang?: string; maxMs?: number },
+    callbacks: SttCallbacks
+  ): boolean {
+    this.abort();
+    this.active = true;
+    this.aborted = false;
+    this.endFired = false;
+    this.currentCallbacks = callbacks;
+
+    void navigator.mediaDevices
+      .getUserMedia({ audio: true })
+      .then((stream) => {
+        if (this.aborted || !this.active) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        this.mediaStream = stream;
+        const chunks: BlobPart[] = [];
+        const recorder = new MediaRecorder(stream);
+        this.mediaRecorder = recorder;
+
+        recorder.ondataavailable = (e) => {
+          if (e.data.size > 0) chunks.push(e.data);
+        };
+
+        recorder.onstop = async () => {
+          stream.getTracks().forEach((t) => t.stop());
+          this.mediaStream = null;
+          this.mediaRecorder = null;
+          if (this.aborted || this.endFired) return;
+
+          const audioBlob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+          const text = await transcribeViaWhisper(audioBlob, options.lang ?? 'hi');
+          if (!this.aborted && !this.endFired) {
+            if (text) callbacks.onTranscript(text, true);
+            this.endFired = true;
+            this.active = false;
+            callbacks.onEnd();
+          }
+        };
+
+        recorder.start();
+        this.maxTimer = window.setTimeout(() => {
+          this.stop();
+        }, options.maxMs ?? 8000);
+      })
+      .catch(() => {
+        if (!this.aborted && !this.endFired) {
+          this.active = false;
+          this.endFired = true;
+          callbacks.onError('mic_blocked');
+        }
+      });
+
+    return true;
+  }
+
   /** Gracefully stops listening and triggers onEnd so the captured transcript is processed. */
   stop() {
     this.clearTimers();
+    if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
+      this.active = false;
+      try {
+        this.mediaRecorder.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      return;
+    }
     if (this.active) {
       this.active = false;
       try {
@@ -236,6 +351,16 @@ export class VoiceListener {
     } catch {
       // Ignore abort errors
     }
+    if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
+      try {
+        this.mediaRecorder.stop();
+      } catch {
+        // Ignore stop errors
+      }
+    }
+    this.mediaStream?.getTracks().forEach((t) => t.stop());
+    this.mediaStream = null;
+    this.mediaRecorder = null;
     this.recognition = null;
     this.currentCallbacks = null;
   }

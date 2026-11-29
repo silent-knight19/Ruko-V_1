@@ -11,6 +11,8 @@
   --brand-danger-hover: #991b1b;
   --brand-trust: #065f46;
   --brand-warn: #b45309;
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
 }
 
 @layer base {
@@ -36,23 +38,53 @@
   }
 }
 
+@keyframes screen-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-screen-enter {
+  animation: screen-enter 280ms var(--ease-out-expo) both;
+}
+
+@keyframes verdict-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-verdict-reveal {
+  animation: verdict-reveal 360ms var(--ease-out-expo) both;
+}
+
 @keyframes pulse-ring {
   0% {
-    transform: scale(0.95);
-    opacity: 0.7;
+    transform: scale(0.96);
+    opacity: 0.55;
   }
   70% {
-    transform: scale(1.18);
+    transform: scale(1.16);
     opacity: 0;
   }
   100% {
-    transform: scale(1.18);
+    transform: scale(1.16);
     opacity: 0;
   }
 }
 
 .animate-pulse-ring {
-  animation: pulse-ring 1.8s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+  animation: pulse-ring 2.2s var(--ease-out-quart) infinite;
 }
 
 @keyframes emergency-flash {
@@ -65,10 +97,16 @@
 }
 
 .animate-emergency-flash {
-  animation: emergency-flash 0.9s ease-in-out infinite;
+  animation: emergency-flash 1.1s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .animate-screen-enter,
+  .animate-verdict-reveal {
+    animation: screen-enter 150ms ease-out both;
+    transform: none !important;
+  }
+
   .animate-pulse-ring,
   .animate-emergency-flash {
     animation: none;

@@ -1,4 +1,4 @@
-import { ShieldAlert, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import type { Language } from '../types';
 
 interface TopBarProps {
@@ -23,15 +23,18 @@ export function TopBar({
           className="flex min-h-[48px] items-center gap-3 rounded-2xl px-1.5 py-1 text-left transition hover:bg-[#F2ECE1]"
           aria-label={lang === 'hi' ? 'Ruko होम पर जाएं' : 'Go to Ruko Home'}
         >
-          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-red-700 text-white shadow-sm">
-            <ShieldAlert className="h-6 w-6" aria-hidden="true" />
-          </span>
+          <img
+            src="/ruko-logo.png"
+            alt=""
+            aria-hidden="true"
+            className="h-12 w-12 shrink-0 object-contain transition-transform duration-200 hover:scale-105"
+          />
           <div>
             <div className="text-xl font-extrabold leading-none tracking-tight text-stone-900 sm:text-2xl">
               Ruko <span className="text-red-700">रुको</span>
             </div>
-            <div className="mt-1 text-xs font-bold text-stone-700 sm:text-sm">
-              {lang === 'hi' ? 'आवाज़ से धोखा पहचानें' : 'Voice-first scam shield'}
+            <div className="mt-1 text-xs font-extrabold tracking-wide text-[#192356] sm:text-sm">
+              {lang === 'hi' ? 'रुको. बोलो. बचो.' : 'Stop. Speak. Stay Safe.'}
             </div>
           </div>
         </button>

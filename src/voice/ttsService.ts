@@ -175,7 +175,43 @@ function resolveDeepgramModelAndUrl(text: string, lang: Language): {
   };
 }
 
+async function speakWithDeepgramProxy(text: string, lang: Language): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 7000);
+
+  try {
+    const res = await fetch('/api/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, lang }),
+      signal: controller.signal,
+    });
+    if (!res.ok) return false;
+
+    const usedModel = res.headers.get('X-Deepgram-Model');
+    currentStatus.isSpeaking = true;
+    currentStatus.lastUsedEngine = 'deepgram';
+    if (usedModel) currentStatus.deepgramModel = usedModel;
+    currentStatus.lastError = undefined;
+    notify();
+
+    const blob = await res.blob();
+    await playAudioBlob(blob);
+    return true;
+  } catch {
+    currentStatus.isSpeaking = false;
+    notify();
+    return false;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 async function speakWithDeepgram(text: string, lang: Language): Promise<boolean> {
+  if (await speakWithDeepgramProxy(text, lang)) {
+    return true;
+  }
+
   const apiKey = import.meta.env.VITE_DEEPGRAM_API_KEY?.trim();
   if (!apiKey) return false;
 

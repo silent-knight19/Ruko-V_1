@@ -161,6 +161,13 @@ export function NoticeAndSafeWord({
           }
           className="mt-4 w-full rounded-xl border-2 border-stone-300 px-4 py-3 text-base font-bold text-stone-900 focus:border-amber-500 focus:outline-none"
         />
+        {safeWord.trim() && (
+          <div className="mt-2 text-xs font-extrabold text-emerald-800">
+            {lang === 'hi'
+              ? '✓ परिवार कोडवर्ड आपके फोन पर सुरक्षित है'
+              : '✓ Family safe-word saved on this device'}
+          </div>
+        )}
 
         <button
           onClick={() => speakText(lang === 'hi' ? askSafeWordHi : askSafeWordEn, lang)}

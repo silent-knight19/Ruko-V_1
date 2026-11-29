@@ -60,7 +60,7 @@ export function VerdictAndActions({
     <div className="space-y-5">
       {/* A3: Verdict Card */}
       <div
-        className={`rounded-3xl border-2 ${verdictStyles.border} ${verdictStyles.bg} p-6 text-white shadow-lg`}
+        className={`animate-verdict-reveal rounded-3xl border-2 ${verdictStyles.border} ${verdictStyles.bg} p-6 text-white shadow-lg`}
       >
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-3">

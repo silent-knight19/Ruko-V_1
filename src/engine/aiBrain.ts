@@ -201,6 +201,36 @@ function mergeAiWithLocal(
   };
 }
 
+async function callServerProxy(
+  maskedText: string,
+  provider: AiProvider
+): Promise<{ source: 'groq' | 'gemini'; data: AiJsonResponse } | null> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 8000);
+
+  try {
+    const res = await fetch('/api/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ maskedText, provider }),
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      source?: 'groq' | 'gemini';
+      data?: AiJsonResponse;
+    };
+    if ((json.source === 'groq' || json.source === 'gemini') && json.data) {
+      return { source: json.source, data: json.data };
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 async function callGroq(maskedText: string, apiKey: string, model: string): Promise<AiJsonResponse> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 6000);
@@ -313,6 +343,15 @@ export async function analyzeWithAiBrain(rawText: string): Promise<AnalysisResul
   const errors: string[] = [];
 
   try {
+    // 1. Try secure serverless proxy (/api/analyze) first (used in production deployment)
+    const proxyRes = await callServerProxy(localBaseline.maskedTranscript, currentStatus.provider);
+    if (proxyRes) {
+      currentStatus.lastUsedEngine = proxyRes.source;
+      currentStatus.lastLatencyMs = Math.round(performance.now() - startedAt);
+      return mergeAiWithLocal(proxyRes.data, localBaseline, proxyRes.source);
+    }
+
+    // 2. Local dev fallback using VITE_* keys if /api/analyze is unavailable
     const groqKey = import.meta.env.VITE_GROQ_API_KEY?.trim();
     const groqModel = import.meta.env.VITE_GROQ_MODEL?.trim() || 'openai/gpt-oss-120b';
 

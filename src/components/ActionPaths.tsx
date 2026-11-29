@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   CheckSquare,
   Copy,
+  Download,
   ExternalLink,
   HeartHandshake,
   PhoneCall,
@@ -39,6 +40,7 @@ export function ActionPaths({
   const [elapsedSec, setElapsedSec] = useState(0);
   const [checkedSteps, setCheckedSteps] = useState<Record<number, boolean>>({});
   const [copied, setCopied] = useState(false);
+  const [familyCopied, setFamilyCopied] = useState(false);
 
   useEffect(() => {
     if (mode !== 'golden_hour') return;
@@ -76,14 +78,39 @@ export function ActionPaths({
     }
   };
 
-  const buildFamilyMessage = () =>
-    lang === 'hi'
+  const handleDownloadEvidence = () => {
+    const blob = new Blob([buildEvidenceText()], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ruko-1930-evidence-${Date.now()}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const buildFamilyMessage = () => {
+    const details: string[] = [];
+    if (evidence.amountLost) {
+      details.push(lang === 'hi' ? `राशि: ${evidence.amountLost}` : `Amount: ${evidence.amountLost}`);
+    }
+    if (evidence.receivingUpiOrAccount) {
+      details.push(`UPI/Acc: ${evidence.receivingUpiOrAccount}`);
+    }
+    if (evidence.transactionRef) {
+      details.push(`UTR: ${evidence.transactionRef}`);
+    }
+    if (evidence.ackNumber) {
+      details.push(`1930 Ack: ${evidence.ackNumber}`);
+    }
+    const extra = details.length > 0 ? ` (${details.join(' | ')})` : '';
+    return lang === 'hi'
       ? `रुको अलर्ट: मुझे एक संदिग्ध कॉल आया (${scamSummary})। समय: ${
           evidence.callTime || 'अभी'
-        }। कॉलर नंबर: ${evidence.callerNumber || 'अज्ञात'}। कृपया मुझे अभी कॉल करें।`
+        }। कॉलर नंबर: ${evidence.callerNumber || 'अज्ञात'}${extra}। कृपया मुझे अभी कॉल करें।`
       : `Ruko Alert: I just got a suspected scam call (${scamSummary}). Time: ${
           evidence.callTime || 'Just now'
-        }. Caller: ${evidence.callerNumber || 'Unknown'}. Please call me now.`;
+        }. Caller: ${evidence.callerNumber || 'Unknown'}${extra}. Please call me now.`;
+  };
 
   const whatsappUrl = (() => {
     const cleanPhone = trustedContact.phone.replace(/\D/g, '');
@@ -207,17 +234,35 @@ export function ActionPaths({
               {lang === 'hi' ? 'WhatsApp से भेजें' : 'Send via WhatsApp'}
             </a>
             <button
-              onClick={() => {
+              type="button"
+              onClick={async () => {
+                const text = buildFamilyMessage();
                 if (navigator.share) {
-                  void navigator.share({ title: 'Ruko Alert', text: buildFamilyMessage() });
-                } else {
-                  void navigator.clipboard.writeText(buildFamilyMessage());
+                  try {
+                    await navigator.share({ title: 'Ruko Alert', text });
+                    return;
+                  } catch (err) {
+                    if (err instanceof Error && err.name === 'AbortError') return;
+                  }
+                }
+                try {
+                  await navigator.clipboard.writeText(text);
+                  setFamilyCopied(true);
+                  setTimeout(() => setFamilyCopied(false), 2000);
+                } catch {
+                  // Ignore clipboard failure
                 }
               }}
               className="flex min-h-[54px] items-center justify-center gap-2 rounded-2xl bg-stone-900 px-4 py-3 text-base font-extrabold text-white"
             >
               <Copy className="h-5 w-5" />
-              {lang === 'hi' ? 'संदेश शेयर / कॉपी करें' : 'Share / Copy Message'}
+              {familyCopied
+                ? lang === 'hi'
+                  ? 'कॉपी हुआ ✓'
+                  : 'Copied ✓'
+                : lang === 'hi'
+                ? 'संदेश शेयर / कॉपी करें'
+                : 'Share / Copy Message'}
             </button>
           </div>
         </div>
@@ -292,6 +337,25 @@ export function ActionPaths({
           <span>{lang === 'hi' ? 'अभी 1930 पर कॉल करें' : 'CALL 1930 NOW'}</span>
         </a>
 
+        <div className="mt-3 rounded-2xl bg-black/20 p-3.5 text-sm font-semibold text-red-50">
+          <div className="text-xs font-extrabold uppercase tracking-wide text-amber-200">
+            {lang === 'hi' ? '1930 पर यह बोलें:' : 'Read this to 1930:'}
+          </div>
+          <p className="mt-1 leading-relaxed">
+            {lang === 'hi'
+              ? `“नमस्ते, मेरे साथ ऑनलाइन धोखा (${evidence.claimedIdentity || scamSummary}) हुआ है। समय: ${
+                  evidence.callTime || 'अभी'
+                }, राशि: ${evidence.amountLost || '___'}, UTR: ${
+                  evidence.transactionRef || '___'
+                }। कृपया लेनदेन तुरंत होल्ड करें।”`
+              : `“Hello, I am reporting cyber fraud (${evidence.claimedIdentity || scamSummary}). Time: ${
+                  evidence.callTime || 'just now'
+                }, Amount: ${evidence.amountLost || '___'}, UTR: ${
+                  evidence.transactionRef || '___'
+                }. Please freeze the transaction immediately.”`}
+          </p>
+        </div>
+
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm">
           <a
             href="https://cybercrime.gov.in"
@@ -343,17 +407,28 @@ export function ActionPaths({
 
       {/* B5: Evidence Kit */}
       <div className="space-y-3 rounded-2xl border border-stone-200 bg-white p-5">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-lg font-extrabold text-stone-900">
             {lang === 'hi' ? 'सबूत किट (1930 को बताने के लिए)' : 'Evidence Kit (Ready for 1930)'}
           </h3>
-          <button
-            onClick={handleCopyEvidence}
-            className="flex items-center gap-1.5 rounded-xl bg-stone-900 px-3 py-2 text-xs font-bold text-white"
-          >
-            <Copy className="h-4 w-4" />
-            {copied ? (lang === 'hi' ? 'कॉपी हुआ ✓' : 'Copied ✓') : lang === 'hi' ? 'कॉपी करें' : 'Copy'}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCopyEvidence}
+              className="flex min-h-[40px] items-center gap-1.5 rounded-xl bg-stone-900 px-3 py-2 text-xs font-bold text-white"
+            >
+              <Copy className="h-4 w-4" />
+              {copied ? (lang === 'hi' ? 'कॉपी हुआ ✓' : 'Copied ✓') : lang === 'hi' ? 'कॉपी करें' : 'Copy'}
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadEvidence}
+              className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-stone-300 bg-stone-100 px-3 py-2 text-xs font-bold text-stone-900 hover:bg-stone-200"
+            >
+              <Download className="h-4 w-4" />
+              {lang === 'hi' ? 'सेव (.txt)' : 'Save (.txt)'}
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">

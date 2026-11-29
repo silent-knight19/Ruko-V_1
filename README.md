@@ -1,0 +1,37 @@
+# Ruko (रुको) — रुको. बोलो. बचो.
+
+**Voice-first scam shield for everyday India, built for elderly accessibility.**  
+Built for the **Wispr Flow × Scaler — "India Runs on Voice"** Hackathon (**Everyday Access** track).
+
+## What Ruko Does
+- **1-Tap Voice Check:** Speak in Hindi, Hinglish, or English — Ruko masks Aadhaar/OTP/PIN locally before checking for scam patterns.
+- **Live Guardian (Speakerphone Monitor):** Continuously listens during suspicious calls, scores scam stages in real time, and interrupts with an audio + visual Red Takeover Alert before money is sent.
+- **Golden Hour (`1930`) & Evidence Kit:** If money was lost, provides a 1-tap `tel:1930` call button, live timer, 5-step recovery checklist, and copy-ready Evidence Kit.
+- **Parivar Kavach & Protection Toolkit:** 1-tap WhatsApp family alert, SMS/APK link checker, Shopkeeper QR/UPI PIN rule shield, Fake CBI Notice verifier, Family Safe-Word, and interactive Scam Fire-Drill.
+
+## Architecture (100% Free-Tier Friendly)
+- **Frontend:** React 19, TypeScript, Tailwind CSS v4, Vite (`max-w-6xl` responsive mobile + laptop/wide-screen layout, `48px+` elderly-friendly touch targets, `रुको. बोलो. बचो.` branding).
+- **Secure Serverless Proxy (`/api/*`):** Vercel Edge Functions (`api/analyze.ts`, `api/tts.ts`, `api/stt.ts`) keep all API keys server-side (zero keys in the browser bundle).
+- **AI Waterfall:** Groq Free Tier (`openai/gpt-oss-120b`) → Gemini Free Tier (`gemini-2.5-flash-lite`) → Deterministic Offline Hindi/English Scam Engine.
+- **Voice Input (STT):** Browser Web Speech API (`hi-IN`) with automatic `MediaRecorder` + Groq Whisper (`whisper-large-v3-turbo`) fallback for Firefox / mobile WebViews.
+- **Voice Output (TTS):** Deepgram Hindi (`flux-anjali-hi` on `/v2/speak`) & English (`aura-2-thalia-en` on `/v1/speak`) → Kokoro-82M WASM → Web Speech API.
+
+## Wispr Flow Build Workflow
+Ruko was designed and iterated using **Wispr Flow** voice dictation for:
+- Authoring product requirements ([PRD.md](PRD.md)) and Hindi/English scam playbook scripts hands-free.
+- Dictating UI/UX review prompts, elderly-accessibility refinements, and debugging feedback rapidly during development.
+
+## Local Development
+```bash
+npm install
+cp .env.example .env   # Fill in VITE_* keys for local Vite dev (or use `vercel dev` with server keys)
+npm run dev
+```
+
+## Free-Tier Deployment (Vercel Hobby)
+1. Push this repo to GitHub and import into **Vercel** (Hobby / Free Tier).
+2. Add these **Environment Variables** in Vercel Project Settings (never exposed to the browser):
+   - `GROQ_API_KEY` (Free tier at console.groq.com)
+   - `GEMINI_API_KEY` (Free tier at aistudio.google.com)
+   - `DEEPGRAM_API_KEY` (Free tier credit at console.deepgram.com)
+3. Deploy — Vite builds `dist/` and `/api/analyze`, `/api/tts`, `/api/stt` run on Vercel Edge Runtime automatically.

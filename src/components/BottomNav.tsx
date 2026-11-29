@@ -31,13 +31,18 @@ export function BottomNav({ activeTab, onSelectTab, lang }: BottomNavProps) {
               type="button"
               onClick={() => onSelectTab(item.id)}
               aria-current={isActive ? 'page' : undefined}
-              className={`flex min-h-[72px] flex-col items-center justify-center gap-1 rounded-2xl border-2 px-2 py-2 text-sm font-extrabold transition active:scale-95 ${
+              className={`flex min-h-[72px] flex-col items-center justify-center gap-1 rounded-2xl border-2 px-2 py-2 text-sm font-extrabold transition-all duration-200 ease-out active:scale-95 ${
                 isActive
                   ? 'border-red-800 bg-red-700 text-white shadow-md'
-                  : 'border-[#D6CFC4] bg-white text-stone-900 hover:border-stone-500 hover:bg-[#F2ECE1]'
+                  : 'border-[#D6CFC4] bg-white text-stone-900 hover:-translate-y-0.5 hover:border-stone-500 hover:bg-[#F2ECE1]'
               }`}
             >
-              <Icon className="h-6 w-6 shrink-0" aria-hidden="true" />
+              <Icon
+                className={`h-6 w-6 shrink-0 transition-transform duration-200 ${
+                  isActive ? 'scale-110' : ''
+                }`}
+                aria-hidden="true"
+              />
               <span className="leading-tight">
                 {lang === 'hi' ? item.labelHi : item.labelEn}
               </span>

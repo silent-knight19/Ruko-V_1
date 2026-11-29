@@ -92,9 +92,14 @@ export function LiveGuardian({
     if (isRedAlert && !alertFired && mode !== 'idle') {
       setAlertFired(true);
       triggerEmergencyAlert();
-      void speakText('रुको! यह धोखा है, कॉल काटिए।', 'hi');
+      void speakText(
+        lang === 'hi'
+          ? 'रुको! यह धोखा है, कॉल काटिए।'
+          : 'Stop! This looks like a scam. Hang up now.',
+        lang
+      );
     }
-  }, [isRedAlert, alertFired, mode]);
+  }, [isRedAlert, alertFired, mode, lang]);
 
   useEffect(() => {
     return () => {
@@ -193,15 +198,15 @@ export function LiveGuardian({
   return (
     <div className="space-y-4">
       {/* Privacy notice (Workflow B step 2) */}
-      <div className="rounded-2xl border border-stone-200 bg-stone-100 px-4 py-3 text-xs font-semibold text-stone-700">
+      <div className="rounded-2xl border-2 border-[#D6CFC4] bg-[#F2ECE1] px-4 py-3 text-sm font-semibold text-stone-800">
         {lang === 'hi'
-          ? 'Ruko स्पीकरफोन सुनेगा। कुछ भी रिकॉर्ड या सेव नहीं होता। कभी भी रोकें।'
-          : 'Ruko listens to speakerphone only. Nothing is recorded or stored. Stop anytime.'}
+          ? 'Ruko स्पीकरफोन सुनेगा। कुछ भी रिकॉर्ड या सेव नहीं होता। टिप: एक ही फोन पर कॉल हो तो स्पीकर ऑन रखें या नीचे डेमो कॉल चलाएं।'
+          : 'Ruko listens to speakerphone only. Nothing is recorded or stored. Tip: Keep the call on speaker, or use a simulated call below.'}
       </div>
 
       {/* Full-screen style Red Takeover Banner when threshold crossed */}
       {isRedAlert && (
-        <div className="animate-emergency-flash rounded-3xl border-4 border-red-950 p-6 text-white shadow-2xl">
+        <div className="animate-verdict-reveal animate-emergency-flash rounded-3xl border-4 border-red-950 p-6 text-white shadow-2xl">
           <div className="flex items-center gap-3">
             <ShieldAlert className="h-12 w-12 shrink-0" />
             <div>
