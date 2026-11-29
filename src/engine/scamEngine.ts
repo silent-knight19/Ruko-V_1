@@ -1,3 +1,4 @@
+import { consistentRiskScore } from './riskPolicy';
 import { PLAYBOOKS } from '../data/playbooks';
 import type {
   AnalysisResult,
@@ -36,6 +37,7 @@ const CATEGORY_RULES: CategoryRule[] = [
     weight: 20,
     patterns: [
       /\b(police|cbi|ncb|ed|customs|trai|cyber cell|crime branch|income tax|rbi|sbi|hdfc|icici|fedex|dhl|courthouse|supreme court|police station|head office)\b/gi,
+      /\b(?:i am|i'm|we are|this is)\s+(?:calling\s+)?(?:from\s+)?(?:your\s+|the\s+|a\s+)?bank\b/gi,
       /(?:पुलिस|सीबीआई|कस्टम|क्राइम ब्रांच|साइबर सेल|बिजली विभाग|बिजली ऑफिस|बैंक|थाने|अधिकारी|इंस्पेक्टर|कोर्ट|सुप्रीम कोर्ट)/gi,
     ],
   },
@@ -65,7 +67,8 @@ const CATEGORY_RULES: CategoryRule[] = [
     labelEn: 'Payment / QR Demand',
     weight: 35,
     patterns: [
-      /\b(safe account|transfer|deposit|fine|penalty|fee|refund|lottery|prize|cashback|qr code|scan|send money|pay now|upi pin|rs\.?\s*\d+)\b/gi,
+      /\b(safe account|transfer|deposit|fine|penalty|fee|refund|lottery|prize|cashback|qr code|scan|send\s+(?:(?:me|us)\s+)?(?:the\s+)?money|pay\s+(?:now|me|us|the\s+(?:amount|balance|fee|fine))|upi pin|rs\.?\s*\d+)\b/gi,
+      /\b(?:pay|transfer|deposit|send)\s+(?:(?:me|us|the)\s+)?(?:₹\s*|rs\.?\s*)?[0-9०-९]+/gi,
       /(?:पैसे|रुपये|ट्रांसफर|भेजें|भेजो|जमा|सेफ अकाउंट|क्यूआर|स्कैन|इनाम|लॉटरी|रिफंड|जुर्माना)/gi,
     ],
   },
@@ -101,7 +104,30 @@ export function maskSensitiveInfo(text: string): {
   hadSensitiveData: boolean;
 } {
   let hadSensitiveData = false;
-  let masked = text;
+  // Strip invisible format characters that can split otherwise recognizable credentials.
+  let masked = text.replace(/[\u200B-\u200D\u2060\uFEFF]/g, '');
+
+  // Contextual credentials before generic numeric patterns to avoid partial masking.
+  masked = masked.replace(/((?:\b(?:bank\s+)?account\s*(?:number|no\.?)\b|खाता\s*नंबर|अकाउंट\s*नंबर)\s*(?:is|है|[:=])?\s*)((?:[0-9०-९][\s-]?){8,17}[0-9०-९])(?![0-9०-९])/gi, (_m, prefix: string) => {
+    hadSensitiveData = true;
+    return prefix + '[ACCOUNT-MASKED]';
+  });
+  masked = masked.replace(/((?:\bpassword\b|पासवर्ड)\s*(?:is\s+|है\s*|[:=]\s*))(?:"[^"\r\n]{1,256}"|'[^'\r\n]{1,256}')/gi, (_m, prefix: string) => {
+    hadSensitiveData = true;
+    return prefix + '[PASSWORD-MASKED]';
+  });
+  masked = masked.replace(/((?:\bpassword\b|पासवर्ड)\s*(?:is\s+|है\s*|[:=]\s*))([^\s,;।!?]+(?:[.!?](?=[^\s,;।!?])[^\s,;।!?]+)*)/gi, (_m, prefix: string) => {
+    hadSensitiveData = true;
+    return prefix + '[PASSWORD-MASKED]';
+  });
+  masked = masked.replace(/((?:\b(?:otp|pin|verification\s+(?:number|code)|security\s+code|code)\b|ओटीपी|पिन|वेरिफिकेशन\s*(?:नंबर|कोड)|कोड)[^0-9०-९]{0,20}?)([0-9०-९](?:[\s,.-]+[0-9०-९]){3,5})(?![0-9०-९])/gi, (_m, prefix: string) => {
+    hadSensitiveData = true;
+    return prefix + '[XXXX]';
+  });
+  masked = masked.replace(/((?:\b(?:verification\s+(?:number|code)|security\s+code)\b|वेरिफिकेशन\s*(?:नंबर|कोड))[^0-9०-९]{0,20})([0-9०-९]{4,6})(?![0-9०-९])/gi, (_m, prefix: string) => {
+    hadSensitiveData = true;
+    return prefix + '[XXXX]';
+  });
 
   // Mask 16-digit card numbers (ASCII or Devanagari digits)
   masked = masked.replace(/(?<![0-9०-९])([0-9०-९]{4}[\s-]?[0-9०-९]{4}[\s-]?[0-9०-९]{4}[\s-]?[0-9०-९]{4})(?![0-9०-९])/g, () => {
@@ -181,11 +207,11 @@ export function maskSensitiveInfo(text: string): {
   );
 
   // Mask Indian PAN card numbers (ABCDE1234F) and UPI IDs (name@bank)
-  masked = masked.replace(/\b[A-Z]{5}\d{4}[A-Z]\b/g, () => {
+  masked = masked.replace(/\b[A-Z]{5}\d{4}[A-Z]\b/gi, () => {
     hadSensitiveData = true;
     return '[PAN-MASKED]';
   });
-  masked = masked.replace(/\b[a-zA-Z0-9._-]+@[a-zA-Z]{2,}\b/g, () => {
+  masked = masked.replace(/[a-zA-Z0-9._-]+@[a-zA-Z0-9][a-zA-Z0-9.-]*/g, () => {
     hadSensitiveData = true;
     return '[UPI-MASKED]';
   });
@@ -267,6 +293,7 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
   const { maskedText, hadSensitiveData } = maskSensitiveInfo(rawText.trim());
   const wordCount = maskedText.split(/\s+/).filter(Boolean).length;
   const isShortOrUnclear = wordCount < 4;
+  const standaloneLink = /^(?:https?:\/\/|www\.)\S+$/i.test(maskedText);
 
   // Find negated safety-advice spans on maskedText directly so indices stay exact
   const negatedSpans: Array<[number, number]> = [];
@@ -308,7 +335,7 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
 
   flags.sort((a, b) => a.startIndex - b.startIndex);
 
-  const categoriesPresent = Array.from(new Set(flags.map((f) => f.category)));
+  const rawCategories = Array.from(new Set(flags.map((f) => f.category)));
 
   // Build text with negated safety-advice spans blanked out so we can check if
   // ANY non-negated clause still contains an explicit credential demand.
@@ -322,7 +349,8 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
       nonNegatedText
     );
   const hasExplicitPaymentDemand =
-    /(?:\b(?:transfer|pay|send|deposit|scan)\b.{0,24}(?:\b(?:money|amount|balance|rs\.?|fee|fine|upi|qr|now|immediately)\b|₹\s*[0-9०-९]+|[0-9०-९]{2,}(?![0-9०-९]))|\b(?:qr\s*code|upi\s*pin)\b|पैसे\s*(?:भेज|दे|ट्रांसफर|जमा)|रुपये\s*(?:भेज|दे|ट्रांसफर|जमा)|ट्रांसफर\s*(?:करें|करो)|स्कैन|जुर्माना)/i.test(
+    /\b(?:pay|transfer|send|deposit)\s+(?:me|us|to\s+me|to\s+us)\b/i.test(nonNegatedText) ||
+    /(?:\b(?:transfer|pay|send|deposit|scan)\b[^.!?।;]{0,24}(?:\b(?:money|amount|balance|rs\.?|fee|fine|upi|qr|now|immediately)\b|₹\s*[0-9०-९]+|[0-9०-९]{2,}(?![0-9०-९]))|\b(?:qr\s*code|upi\s*pin)\b|पैसे\s*(?:भेज|दे|ट्रांसफर|जमा)|रुपये\s*(?:भेज|दे|ट्रांसफर|जमा)|ट्रांसफर\s*(?:करें|करो)|स्कैन|जुर्माना)/i.test(
       nonNegatedText
     );
 
@@ -333,20 +361,26 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
     ) &&
     !hasExplicitCredentialDemand &&
     !hasExplicitPaymentDemand &&
-    !categoriesPresent.includes('isolation') &&
-    !categoriesPresent.includes('remote_access');
+    !rawCategories.includes('isolation') &&
+    !rawCategories.includes('remote_access');
 
   // Only treat as informational OTP SMS when a safety warning is present AND
   // there is no explicit credential demand or pressure anywhere outside the negated warning.
   const isInformationalOtpWarning =
     (negatedSpans.length > 0 &&
       !hasExplicitCredentialDemand &&
-      !categoriesPresent.includes('fear') &&
-      !categoriesPresent.includes('isolation') &&
-      !categoriesPresent.includes('payment') &&
-      !categoriesPresent.includes('remote_access')) ||
+      !rawCategories.includes('fear') &&
+      !rawCategories.includes('isolation') &&
+      !rawCategories.includes('payment') &&
+      !rawCategories.includes('remote_access')) ||
     isPassiveNotice;
 
+  // Score, verdict and displayed evidence use the same effective categories.
+  const effectiveFlags = flags.filter(f =>
+    !(isInformationalOtpWarning && f.category === 'sensitive_data') &&
+    !(isPassiveNotice && ['payment', 'fear', 'authority'].includes(f.category))
+  );
+  const categoriesPresent = Array.from(new Set(effectiveFlags.map(f => f.category)));
   let dangerScore = 0;
   for (const cat of categoriesPresent) {
     if (isInformationalOtpWarning && cat === 'sensitive_data') continue;
@@ -374,7 +408,9 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
     verdict = 'be_careful';
   }
 
-  const playbookId = detectPlaybook(maskedText, categoriesPresent);
+  if (standaloneLink && verdict === 'no_clear_signs') verdict = 'be_careful';
+  dangerScore = consistentRiskScore(verdict, dangerScore);
+  const playbookId = categoriesPresent.length ? detectPlaybook(maskedText, categoriesPresent) : null;
   const { currentStage, reachedStages } = computeStages(categoriesPresent);
 
   let reasonHi = 'कोई साफ संकेत नहीं मिला, पर यह सुरक्षा की गारंटी नहीं है।';
@@ -391,6 +427,10 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
     reasonEn = 'Too little detail to be sure. If in doubt, hang up and call 1930.';
   }
 
+  if (standaloneLink && categoriesPresent.length === 0) {
+    reasonHi = 'इस लिंक की असलियत सिर्फ टेक्स्ट से पता नहीं चल सकती। अनजान लिंक न खोलें।';
+    reasonEn = 'This link cannot be verified from its text alone. Do not open unknown links.';
+  }
   const playbook = playbookId ? PLAYBOOKS[playbookId] : PLAYBOOKS.digital_arrest;
   const prediction =
     categoriesPresent.length > 0
@@ -405,7 +445,7 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
     hadSensitiveData,
     verdict,
     dangerScore,
-    flags,
+    flags: effectiveFlags,
     categoriesPresent,
     currentStage,
     reachedStages,

@@ -1,3 +1,4 @@
+import { MAX_TRANSCRIPT_CHARS } from './engine/riskPolicy';
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -29,6 +30,7 @@ import { VerdictAndActions } from './components/VerdictAndActions';
 import { DEMO_SCENARIOS } from './data/playbooks';
 import { analyzeWithAiBrain } from './engine/aiBrain';
 import { analyzeTranscript, maskSensitiveInfo } from './engine/scamEngine';
+import { applySessionSafetyFloor } from './engine/sessionSafety';
 import type {
   AnalysisResult,
   AppScreen,
@@ -38,7 +40,7 @@ import type {
   TrustedContact,
 } from './types';
 import { VoiceListener, isSttSupported } from './voice/sttService';
-import { speakText, stopSpeaking } from './voice/ttsService';
+import { speakText, speakEmergency, stopSpeaking } from './voice/ttsService';
 
 const EMPTY_EVIDENCE: EvidenceKitData = {
   callTime: '',
@@ -67,20 +69,22 @@ export function App() {
   const [trustedContact, setTrustedContact] = useState<TrustedContact>(() => {
     try {
       const saved = localStorage.getItem('ruko_trusted_contact');
-      return saved ? (JSON.parse(saved) as TrustedContact) : { name: '', phone: '' };
+      const parsed: unknown = saved ? JSON.parse(saved) : null;
+      if (parsed && typeof parsed === 'object' &&
+          typeof (parsed as TrustedContact).name === 'string' &&
+          typeof (parsed as TrustedContact).phone === 'string') {
+        return { name: (parsed as TrustedContact).name, phone: (parsed as TrustedContact).phone };
+      }
+      return { name: '', phone: '' };
     } catch {
       return { name: '', phone: '' };
     }
   });
 
   const [evidence, setEvidence] = useState<EvidenceKitData>(EMPTY_EVIDENCE);
-  const [safeWord, setSafeWord] = useState<string>(() => {
-    try {
-      return localStorage.getItem('ruko_safe_word') || '';
-    } catch {
-      return '';
-    }
-  });
+  const [safeWord, setSafeWord] = useState('');
+  useEffect(() => { try { localStorage.removeItem('ruko_safe_word'); } catch { /* storage unavailable */ } }, []);
+  const [demoCount, setDemoCount] = useState(0);
   const [checksCount, setChecksCount] = useState(0);
   const [scamsBlockedCount, setScamsBlockedCount] = useState(0);
 
@@ -101,7 +105,8 @@ export function App() {
   const handleSaveContact = (c: TrustedContact) => {
     setTrustedContact(c);
     try {
-      localStorage.setItem('ruko_trusted_contact', JSON.stringify(c));
+      if (!c.name && !c.phone) localStorage.removeItem('ruko_trusted_contact');
+      else localStorage.setItem('ruko_trusted_contact', JSON.stringify(c));
     } catch {
       // Ignore storage errors
     }
@@ -118,6 +123,7 @@ export function App() {
     setRetryCount(0);
     setShowTypingBox(false);
     setEvidence(EMPTY_EVIDENCE);
+    setSafeWord('');
     setActiveTab('check');
     setScreen('home');
   };
@@ -132,6 +138,7 @@ export function App() {
   };
 
   const startQuickCheck = () => {
+    listenerRef.current?.abort();
     analysisSessionRef.current += 1;
     setIsAnalyzing(false);
     stopSpeaking();
@@ -228,31 +235,11 @@ export function App() {
     listenerRef.current?.stop();
   };
 
-  const runAnalysis = async (inputText: string, sessionFloor?: AnalysisResult) => {
+  const runAnalysis = async (inputText: string, sessionFloor?: AnalysisResult, isDemo = false) => {
+    inputText = inputText.slice(0, MAX_TRANSCRIPT_CHARS);
     const mySession = ++analysisSessionRef.current;
     const localBaseline = analyzeTranscript(inputText);
-    const effectiveBaseline: AnalysisResult =
-      sessionFloor &&
-      (sessionFloor.verdict === 'very_likely_scam' ||
-        sessionFloor.dangerScore > localBaseline.dangerScore)
-        ? {
-            ...localBaseline,
-            verdict:
-              sessionFloor.verdict === 'very_likely_scam'
-                ? 'very_likely_scam'
-                : localBaseline.verdict,
-            dangerScore: Math.max(localBaseline.dangerScore, sessionFloor.dangerScore),
-            playbookId: localBaseline.playbookId ?? sessionFloor.playbookId,
-            reasonHi:
-              sessionFloor.verdict === 'very_likely_scam'
-                ? sessionFloor.reasonHi
-                : localBaseline.reasonHi,
-            reasonEn:
-              sessionFloor.verdict === 'very_likely_scam'
-                ? sessionFloor.reasonEn
-                : localBaseline.reasonEn,
-          }
-        : localBaseline;
+    const effectiveBaseline = applySessionSafetyFloor(localBaseline, sessionFloor);
     const amountMatch = inputText.match(/(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d{1,2})?|\b[\d,]+\s*(?:रुपये|rupees)\b/i);
     const upiMatch = inputText.match(/\b[a-zA-Z0-9._-]+@[a-zA-Z]{2,}\b/);
     const buildEvidence = (res: AnalysisResult): EvidenceKitData => ({
@@ -276,25 +263,22 @@ export function App() {
           : lang === 'hi'
           ? 'कोई साफ संकेत नहीं मिला, पर यह सुरक्षा की गारंटी नहीं है। शक हो तो 1930 पर बात करें।'
           : 'No clear signs found, but this is not a guarantee. If unsure, call 1930.';
-      void speakText(msg, lang);
+      if (verdict === 'very_likely_scam') void speakEmergency(msg, lang);
+      else void speakText(msg, lang);
     };
 
     // Instant safety-first display if local engine or Live Guardian floor already detects a critical scam
     if (effectiveBaseline.verdict === 'very_likely_scam') {
-      setAnalysis({ ...effectiveBaseline, aiSource: sessionFloor?.aiSource || 'local' });
-      setChecksCount((c) => c + 1);
-      setScamsBlockedCount((c) => c + 1);
+      setAnalysis({ ...effectiveBaseline, aiSource: effectiveBaseline.aiSource || 'local' });
+      if (isDemo) setDemoCount(c => c + 1);
+      else { setChecksCount(c => c + 1); setScamsBlockedCount(c => c + 1); }
       setEvidence(buildEvidence(effectiveBaseline));
       setScreen('verdict');
       speakVerdict('very_likely_scam');
       try {
         const enriched = await analyzeWithAiBrain(inputText);
         if (analysisSessionRef.current === mySession) {
-          setAnalysis({
-            ...enriched,
-            verdict: 'very_likely_scam',
-            dangerScore: Math.max(enriched.dangerScore, effectiveBaseline.dangerScore),
-          });
+          setAnalysis(applySessionSafetyFloor(enriched, effectiveBaseline));
         }
       } catch {
         // Local/Live Guardian critical verdict is already shown
@@ -306,15 +290,10 @@ export function App() {
     try {
       const result = await analyzeWithAiBrain(inputText);
       if (analysisSessionRef.current !== mySession) return;
-      const finalResult: AnalysisResult =
-        sessionFloor && sessionFloor.dangerScore > result.dangerScore
-          ? { ...result, dangerScore: sessionFloor.dangerScore }
-          : result;
+      const finalResult = applySessionSafetyFloor(result, sessionFloor);
       setAnalysis(finalResult);
-      setChecksCount((c) => c + 1);
-      if (finalResult.verdict !== 'no_clear_signs') {
-        setScamsBlockedCount((c) => c + 1);
-      }
+      if (isDemo) setDemoCount(c => c + 1);
+      else { setChecksCount(c => c + 1); if (finalResult.verdict !== 'no_clear_signs') setScamsBlockedCount(c => c + 1); }
       setEvidence(buildEvidence(finalResult));
       setScreen('verdict');
       speakVerdict(finalResult.verdict);
@@ -400,7 +379,7 @@ export function App() {
               <p className="mt-4 text-xs font-bold text-stone-600">
                 {lang === 'hi'
                   ? 'सुरक्षा नियम: कृपया माइक में अपना असली OTP, PIN या पासवर्ड न बोलें।'
-                  : 'Privacy tip: Please do not speak your real OTP, PIN, or password.'}
+                  : 'Privacy tip: speech may be processed online. Never speak real OTPs, PINs or passwords.'}
               </p>
             </div>
 
@@ -472,7 +451,7 @@ export function App() {
                           key={sc.id}
                           onClick={() => {
                             setTranscript(sc.fullTranscript);
-                            runAnalysis(sc.fullTranscript);
+                            runAnalysis(sc.fullTranscript, undefined, true);
                           }}
                           className={`flex min-h-[64px] items-center justify-between gap-2 rounded-2xl border-2 p-4 text-left transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] ${
                             sc.isScam
@@ -632,7 +611,7 @@ export function App() {
                 </span>
                 <div>
                   <div className="text-lg font-extrabold text-stone-900">
-                    {lang === 'hi' ? 'कम्युनिटी रडार और साप्ताहिक रिपोर्ट' : 'Community Radar & Weekly Digest'}
+                    {lang === 'hi' ? 'कम्युनिटी रडार और सत्र का सारांश' : 'Community Radar & Session Summary'}
                   </div>
                   <div className="mt-1 text-sm font-medium text-stone-700">
                     {lang === 'hi'
@@ -684,7 +663,7 @@ export function App() {
               <Info className="h-4 w-4" aria-hidden="true" />
               {lang === 'hi'
                 ? 'Ruko कैसे काम करता है और गोपनीयता नियम'
-                : 'How Ruko works & Privacy guarantee'}
+                : 'How Ruko works & Privacy'}
             </button>
           </div>
         )}
@@ -782,10 +761,11 @@ export function App() {
 
             <textarea
               rows={4}
+              maxLength={MAX_TRANSCRIPT_CHARS}
               value={showTypingBox ? transcript : maskedText}
               onChange={(e) => {
                 setShowTypingBox(true);
-                setTranscript(e.target.value);
+                setTranscript(e.target.value.slice(0, MAX_TRANSCRIPT_CHARS));
               }}
               placeholder={
                 lang === 'hi'
@@ -842,17 +822,15 @@ export function App() {
             <LiveGuardian
               lang={lang}
               gender={gender}
-              onFinishToVerdict={(finalText, res) => {
+              onFinishToVerdict={(finalText, res, isDemo) => {
                 setTranscript(finalText);
                 if (!res.isShortOrUnclear) {
-                  void runAnalysis(finalText, res);
+                  void runAnalysis(finalText, res, isDemo);
                   return;
                 }
                 setAnalysis(res);
-                setChecksCount((c) => c + 1);
-                if (res.verdict !== 'no_clear_signs') {
-                  setScamsBlockedCount((c) => c + 1);
-                }
+                if (isDemo) setDemoCount(c => c + 1);
+                else { setChecksCount(c => c + 1); if (res.verdict !== 'no_clear_signs') setScamsBlockedCount(c => c + 1); }
                 setScreen('verdict');
               }}
               onCancel={() => goHome('check')}
@@ -893,9 +871,9 @@ export function App() {
         {screen === 'message_check' && (
           <MessageCheck
             lang={lang}
-            onAnalyzeMessage={(text) => {
+            onAnalyzeMessage={(text, isDemo) => {
               setTranscript(text);
-              runAnalysis(text);
+              runAnalysis(text, undefined, isDemo);
             }}
             onBack={() => goHome('toolkit')}
           />
@@ -909,14 +887,7 @@ export function App() {
           <NoticeAndSafeWord
             lang={lang}
             safeWord={safeWord}
-            onSaveSafeWord={(w) => {
-              setSafeWord(w);
-              try {
-                localStorage.setItem('ruko_safe_word', w);
-              } catch {
-                // Ignore storage errors
-              }
-            }}
+            onSaveSafeWord={(w) => setSafeWord(w.slice(0, 64))}
             onBack={() => goHome('toolkit')}
           />
         )}
@@ -926,6 +897,7 @@ export function App() {
             lang={lang}
             checksCount={checksCount}
             scamsBlockedCount={scamsBlockedCount}
+            demoCount={demoCount}
             onBack={() => goHome('family')}
           />
         )}
@@ -941,7 +913,7 @@ export function App() {
             <ul className="space-y-2 text-sm font-medium text-stone-700">
               <li>• {lang === 'hi' ? 'कोई अकाउंट या लॉगिन नहीं।' : 'No account or login required.'}</li>
               <li>• {lang === 'hi' ? 'टाइप की गई जांच पूरी तरह ऑफ़लाइन/डिवाइस पर हो सकती है; Ruko कोई ऑडियो सेव नहीं करता।' : 'Typed checks work locally; Ruko never stores audio recordings.'}</li>
-              <li>• {lang === 'hi' ? 'आवाज़ से बोलने पर ब्राउज़र/क्लाउड स्पीच ट्रांसक्रिप्शन का उपयोग होता है, और टेक्स्ट से OTP/PIN/आधार पहले ही छुपा दिए जाते हैं।' : 'Voice input uses browser or cloud speech transcription; OTPs, PINs, and Aadhaar numbers are masked in the transcript before cloud AI checks.'}</li>
+              <li>• {lang === 'hi' ? 'आवाज़ ब्राउज़र या क्लाउड स्पीच सेवा को भेजी जा सकती है। AI जांच से पहले गोपनीय नंबर छुपाने का प्रयास किया जाता है। असली OTP/PIN कभी न बोलें।' : 'Voice input can send raw speech to browser or cloud speech services. Transcript masking before cloud AI checks is best-effort. Never speak real credentials.'}</li>
               <li>• {lang === 'hi' ? 'यह केवल सलाह है, 1930 का विकल्प नहीं।' : 'Guidance only — never a replacement for 1930.'}</li>
             </ul>
           </div>

@@ -1,3 +1,4 @@
+import { MAX_TRANSCRIPT_CHARS } from '../engine/riskPolicy';
 import { useState } from 'react';
 import {
   Check,
@@ -12,7 +13,7 @@ import { speakText } from '../voice/ttsService';
 
 interface MessageCheckProps {
   lang: Language;
-  onAnalyzeMessage: (text: string) => void;
+  onAnalyzeMessage: (text: string, isDemo?: boolean) => void;
   onBack: () => void;
 }
 
@@ -31,6 +32,7 @@ const SAMPLE_SMS = [
 
 export function MessageCheck({ lang, onAnalyzeMessage, onBack }: MessageCheckProps) {
   const [msgText, setMsgText] = useState('');
+  const [isDemo, setIsDemo] = useState(false);
 
   return (
     <div className="space-y-4">
@@ -45,16 +47,17 @@ export function MessageCheck({ lang, onAnalyzeMessage, onBack }: MessageCheckPro
             </h2>
             <p className="text-sm font-medium text-stone-600">
               {lang === 'hi'
-                ? 'संदिग्ध मैसेज या लिंक यहाँ पेस्ट करें।'
-                : 'Paste any suspicious SMS, WhatsApp text, or link below.'}
+                ? 'संदिग्ध मैसेज या लिंक पेस्ट करें। Ruko लिंक खोलकर उसकी असलियत नहीं जांचता।'
+                : 'Paste suspicious text or a link. Ruko checks text patterns; it does not open links or verify domain reputation.'}
             </p>
           </div>
         </div>
 
         <textarea
           rows={4}
+          maxLength={MAX_TRANSCRIPT_CHARS}
           value={msgText}
-          onChange={(e) => setMsgText(e.target.value)}
+          onChange={(e) => { setIsDemo(false); setMsgText(e.target.value.slice(0, MAX_TRANSCRIPT_CHARS)); }}
           placeholder={
             lang === 'hi'
               ? 'यहाँ SMS या WhatsApp संदेश पेस्ट करें...'
@@ -63,8 +66,9 @@ export function MessageCheck({ lang, onAnalyzeMessage, onBack }: MessageCheckPro
           className="mt-4 w-full rounded-2xl border-2 border-stone-300 p-4 text-base font-medium text-stone-900 focus:border-red-600 focus:outline-none"
         />
 
+        <p className="mt-2 text-xs text-stone-600">{lang === 'hi' ? 'असली OTP, PIN, पासवर्ड या खाता नंबर हटाकर पेस्ट करें। अधिकतम 4000 अक्षर।' : 'Remove real OTPs, PINs, passwords and account numbers before pasting. Maximum 4000 characters.'}</p>
         <button
-          onClick={() => onAnalyzeMessage(msgText)}
+          onClick={() => onAnalyzeMessage(msgText, isDemo)}
           disabled={!msgText.trim()}
           className="mt-4 flex min-h-[56px] w-full items-center justify-center gap-2 rounded-2xl bg-red-700 px-6 py-4 text-lg font-extrabold text-white hover:bg-red-600 disabled:opacity-40"
         >
@@ -80,7 +84,7 @@ export function MessageCheck({ lang, onAnalyzeMessage, onBack }: MessageCheckPro
             {SAMPLE_SMS.map((s, idx) => (
               <button
                 key={idx}
-                onClick={() => setMsgText(s.text)}
+                onClick={() => { setIsDemo(true); setMsgText(s.text); }}
                 className="rounded-xl border border-stone-200 bg-stone-50 p-3 text-left text-xs font-bold text-stone-800 hover:bg-amber-50"
               >
                 {lang === 'hi' ? s.labelHi : s.labelEn}

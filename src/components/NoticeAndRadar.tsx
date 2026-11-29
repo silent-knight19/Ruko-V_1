@@ -147,20 +147,22 @@ export function NoticeAndSafeWord({
             </h2>
             <p className="text-xs font-medium text-stone-600">
               {lang === 'hi'
-                ? 'अगर कोई बेटे/बेटी की नकली AI आवाज़ में पैसे मांगे, तो यह कोडवर्ड पूछें।'
-                : 'If someone mimics your child’s voice in distress, ask this secret word.'}
+                ? 'असली गुप्त शब्द परिवार में तय करें। शक होने पर कॉल काटकर अपने परिचित नंबर पर फोन करें; गुप्त शब्द अकेला प्रमाण नहीं है।'
+                : 'Agree on a secret privately outside Ruko. If someone mimics a family member, hang up and call their known number; a secret word alone is not proof.'}
             </p>
           </div>
         </div>
 
         <input
-          type="text"
+          type="password"
+          autoComplete="off"
+          maxLength={64}
           value={safeWord}
           onChange={(e) => onSaveSafeWord(e.target.value)}
           placeholder={
             lang === 'hi'
-              ? 'अपना गुप्त शब्द लिखें (जैसे: आम का पेड़)'
-              : 'Set secret word (e.g. Blue Scooter)'
+              ? 'अभ्यास शब्द (असली कोडवर्ड नहीं)'
+              : 'Optional practice word (not your real secret)'
           }
           className="mt-4 w-full rounded-xl border-2 border-stone-300 px-4 py-3 text-base font-bold text-stone-900 focus:border-amber-500 focus:outline-none"
         />
@@ -168,8 +170,8 @@ export function NoticeAndSafeWord({
           <div className="mt-2 flex items-center justify-between gap-2">
             <span className="text-xs font-extrabold text-emerald-800">
               {lang === 'hi'
-                ? '✓ परिवार कोडवर्ड आपके फोन पर सुरक्षित है'
-                : '✓ Family safe-word saved on this device'}
+                ? 'अभ्यास शब्द केवल इस सत्र में है; असली पारिवारिक कोडवर्ड न लिखें।'
+                : 'Practice word kept only for this page session; do not enter your real family secret.'}
             </span>
             <button
               type="button"
@@ -206,6 +208,7 @@ interface CommunityRadarProps {
   lang: Language;
   checksCount: number;
   scamsBlockedCount: number;
+  demoCount: number;
   onBack: () => void;
 }
 
@@ -237,14 +240,15 @@ export function CommunityRadar({
   lang,
   checksCount,
   scamsBlockedCount,
+  demoCount,
   onBack,
 }: CommunityRadarProps) {
   return (
     <div className="space-y-5">
-      {/* C5: Weekly Family Digest */}
+      {/* C5: Session Summary */}
       <div className="rounded-3xl border-2 border-stone-900 bg-stone-900 p-6 text-white">
         <div className="text-xs font-extrabold uppercase tracking-wide text-amber-400">
-          {lang === 'hi' ? 'साप्ताहिक परिवार सारांश' : 'Weekly Family Digest'}
+          {lang === 'hi' ? 'इस सत्र का सारांश' : 'Weekly Family Digest'}
         </div>
         <div className="mt-3 grid grid-cols-2 gap-3">
           <div className="rounded-2xl bg-white/10 p-4 text-center">
@@ -256,12 +260,13 @@ export function CommunityRadar({
           <div className="rounded-2xl bg-red-600/30 p-4 text-center ring-1 ring-red-400/40">
             <div className="text-3xl font-extrabold text-red-300">{scamsBlockedCount}</div>
             <div className="mt-1 text-xs font-medium text-red-100">
-              {lang === 'hi' ? 'खतरे पकड़े गए' : 'Scam Risks Caught'}
+              {lang === 'hi' ? 'खतरे पकड़े गए' : 'Suspicious risks flagged'}
             </div>
           </div>
         </div>
       </div>
 
+      <p className="text-xs text-stone-600">{lang === 'hi' ? 'केवल इस सत्र की जांच; डेमो अलग: ' : 'Current session only; separate demo checks: '}{demoCount}</p>
       {/* C3: Community Scam Radar (clearly marked sample data per PRD) */}
       <div className="rounded-3xl border border-stone-200 bg-white p-6 shadow-xs">
         <div className="flex items-center justify-between gap-2">

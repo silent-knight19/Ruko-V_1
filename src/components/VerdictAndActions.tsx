@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { DEFAULT_SAY_THIS_LINES, PLAYBOOKS, SCRIPT_STAGES } from '../data/playbooks';
 import type { AnalysisResult, Gender, Language } from '../types';
-import { speakText } from '../voice/ttsService';
+import { speakText, speakEmergency } from '../voice/ttsService';
 import { HighlightedTranscript } from './HighlightedTranscript';
 
 interface VerdictAndActionsProps {
@@ -76,7 +76,7 @@ export function VerdictAndActions({
           </div>
           <button
             type="button"
-            onClick={() => speakText(`${title}. ${reason}`, lang)}
+            onClick={() => analysis.verdict === 'very_likely_scam' ? speakEmergency(`${title}. ${reason}`, lang) : speakText(`${title}. ${reason}`, lang)}
             className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/25 hover:bg-white/35"
             aria-label={lang === 'hi' ? 'फैसला सुनें' : 'Read verdict aloud'}
           >

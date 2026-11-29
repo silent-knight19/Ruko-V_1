@@ -1,8 +1,9 @@
+import { bundledHindiEmergency } from './emergencyHindi';
 import type { Language, TtsProvider } from '../types';
 
 export interface TtsStatus {
   provider: TtsProvider;
-  lastUsedEngine: 'deepgram' | 'kokoro' | 'webspeech' | null;
+  lastUsedEngine: 'deepgram' | 'kokoro' | 'webspeech' | 'bundled' | null;
   kokoroState: 'idle' | 'loading' | 'ready' | 'error';
   kokoroError?: string;
   deepgramConfigured: boolean;
@@ -123,9 +124,11 @@ function playAudioBlob(blob: Blob, seq: number): Promise<void> {
     const el = new Audio(url);
     activeAudio = el;
     let settled = false;
+    let playbackTimer: number | undefined;
     const cleanup = (isCancel = false) => {
       if (settled) return;
       settled = true;
+      if (playbackTimer !== undefined) window.clearTimeout(playbackTimer);
       URL.revokeObjectURL(url);
       if (activeAudio === el) activeAudio = null;
       if (activeCleanup === cancelCleanup) activeCleanup = null;
@@ -133,23 +136,30 @@ function playAudioBlob(blob: Blob, seq: number): Promise<void> {
     };
     const cancelCleanup = () => cleanup(true);
     activeCleanup = cancelCleanup;
+    playbackTimer = window.setTimeout(() => { el.pause(); cleanup(true); if (seq === speechSeqId) { currentStatus.isSpeaking = false; notify(); } }, 90000);
 
     el.onended = () => {
       cleanup();
-      currentStatus.isSpeaking = false;
-      notify();
+      if (seq === speechSeqId) {
+        currentStatus.isSpeaking = false;
+        notify();
+      }
       resolve();
     };
     el.onerror = () => {
       cleanup();
-      currentStatus.isSpeaking = false;
-      notify();
+      if (seq === speechSeqId) {
+        currentStatus.isSpeaking = false;
+        notify();
+      }
       reject(new Error('Audio playback failed'));
     };
     void el.play().catch((err) => {
       cleanup();
-      currentStatus.isSpeaking = false;
-      notify();
+      if (seq === speechSeqId) {
+        currentStatus.isSpeaking = false;
+        notify();
+      }
       reject(err);
     });
   });
@@ -218,6 +228,7 @@ async function speakWithDeepgramProxy(text: string, lang: Language, seq: number)
     await playAudioBlob(blob, seq);
     return true;
   } catch {
+    if (seq !== speechSeqId) return true;
     currentStatus.isSpeaking = false;
     notify();
     return false;
@@ -266,6 +277,7 @@ async function speakWithDeepgram(text: string, lang: Language, seq: number): Pro
     await playAudioBlob(blob, seq);
     return true;
   } catch (err) {
+    if (seq !== speechSeqId) return true;
     const msg = err instanceof Error ? err.message : 'Deepgram TTS failed';
     console.warn('Deepgram TTS failed, falling back:', err);
     currentStatus.lastError = msg;
@@ -293,6 +305,7 @@ async function speakWithKokoro(text: string, seq: number): Promise<boolean> {
     await playAudioBlob(blob, seq);
     return true;
   } catch (err) {
+    if (seq !== speechSeqId) return true;
     console.warn('Kokoro TTS failed, falling back to Web Speech API:', err);
     currentStatus.isSpeaking = false;
     notify();
@@ -326,22 +339,27 @@ function speakWithWebSpeech(text: string, lang: Language, seq: number): Promise<
     currentStatus.lastUsedEngine = 'webspeech';
     notify();
 
-    utterance.onend = () => {
+    let settled = false;
+    let timer: number | undefined;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+      if (activeCleanup === finish) activeCleanup = null;
       if (seq === speechSeqId) {
         currentStatus.isSpeaking = false;
         notify();
       }
       resolve();
     };
-    utterance.onerror = () => {
-      if (seq === speechSeqId) {
-        currentStatus.isSpeaking = false;
-        notify();
-      }
-      resolve();
-    };
-
-    window.speechSynthesis.speak(utterance);
+    activeCleanup = finish;
+    utterance.onend = finish;
+    utterance.onerror = finish;
+    timer = window.setTimeout(() => {
+      if (seq === speechSeqId) window.speechSynthesis.cancel();
+      finish();
+    }, 90000);
+    try { window.speechSynthesis.speak(utterance); } catch { finish(); }
   });
 }
 
@@ -373,6 +391,32 @@ export async function speakText(text: string, lang: Language = 'hi'): Promise<vo
   if (seq === speechSeqId) {
     await speakWithWebSpeech(cleaned, lang, seq);
   }
+}
+
+// Keep the natural online voice; use the fixed Hindi clip offline or if cloud speech fails.
+export function isTtsSpeaking(): boolean { return currentStatus.isSpeaking; }
+
+export async function speakEmergency(text: string, lang: Language): Promise<void> {
+  if (lang !== 'hi') return speakText(text, lang);
+  stopSpeaking();
+  const seq = speechSeqId;
+  const cleaned = normalizeTtsText(text, lang);
+  // Immediate bundled audio; supplementary natural speech follows, not the reverse.
+  try {
+    currentStatus.isSpeaking = true;
+    currentStatus.lastUsedEngine = 'bundled';
+    notify();
+    await playAudioBlob(bundledHindiEmergency(), seq);
+  } catch {
+    // Autoplay or codec failure: fall through to the existing speech waterfall.
+  }
+  if (seq !== speechSeqId) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine !== false &&
+      (currentStatus.provider === 'auto' || currentStatus.provider === 'deepgram')) {
+    const ok = await speakWithDeepgram(cleaned, lang, seq);
+    if (ok || seq !== speechSeqId) return;
+  }
+  if (seq === speechSeqId) await speakWithWebSpeech(cleaned, lang, seq);
 }
 
 export function triggerEmergencyAlert() {

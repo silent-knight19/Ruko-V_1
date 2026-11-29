@@ -1,10 +1,11 @@
-import { checkRateLimit, fetchWithTimeout } from './_guard';
+import { maskSensitiveInfo } from '../src/engine/scamEngine';
+import { checkRateLimit, fetchWithTimeout, guardApiRequest, readLimitedJson, BodyLimitError, jsonError, secureApiResponse, checkSharedQuota, providerCoolingDown, recordProviderFailure } from './_guard';
 
 export const config = {
   runtime: 'edge',
 };
 
-export default async function handler(req: Request): Promise<Response> {
+async function handle(req: Request): Promise<Response> {
   if (req.method !== 'POST') {
     return new Response(JSON.stringify({ error: 'Method not allowed' }), {
       status: 405,
@@ -12,7 +13,9 @@ export default async function handler(req: Request): Promise<Response> {
     });
   }
 
-  const limited = checkRateLimit(req, 40);
+  const invalid = guardApiRequest(req, 'application/json');
+  if (invalid) return invalid;
+  const limited = checkRateLimit(req, 25, 'tts');
   if (limited) return limited;
 
   const apiKey = process.env.DEEPGRAM_API_KEY?.trim();
@@ -25,9 +28,9 @@ export default async function handler(req: Request): Promise<Response> {
 
   let parsed: unknown;
   try {
-    parsed = await req.json();
-  } catch {
-    return new Response(JSON.stringify({ error: 'Invalid JSON body' }), { status: 400 });
+    parsed = await readLimitedJson(req, 12 * 1024);
+  } catch (error) {
+    return error instanceof BodyLimitError ? jsonError('Request body too large', 413) : jsonError('Invalid JSON body', 400);
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return new Response(JSON.stringify({ error: 'Expected JSON object body' }), { status: 400 });
@@ -56,22 +59,28 @@ export default async function handler(req: Request): Promise<Response> {
     ? 'https://api.deepgram.com/v2/speak'
     : 'https://api.deepgram.com/v1/speak';
 
+  if (providerCoolingDown('deepgram')) return jsonError('Cloud speech temporarily unavailable', 503);
+  const quota = await checkSharedQuota('tts');
+  if (quota) return quota;
   const dgRes = await fetchWithTimeout(`${base}?model=${encodeURIComponent(model)}`, {
     method: 'POST',
     headers: {
       Authorization: `Token ${apiKey}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ text: maskSensitiveInfo(text).maskedText }),
   }, 7000);
 
   if (!dgRes.ok) {
+    recordProviderFailure('deepgram', dgRes.status);
     return new Response(JSON.stringify({ error: `Deepgram HTTP ${dgRes.status}` }), {
       status: dgRes.status,
       headers: { 'Content-Type': 'application/json' },
     });
   }
 
+  const mediaType = dgRes.headers.get('Content-Type') || 'audio/mpeg';
+  if (!/^audio\//i.test(mediaType) && mediaType !== 'application/octet-stream') return jsonError('Invalid audio response', 502);
   return new Response(dgRes.body, {
     status: 200,
     headers: {
@@ -79,4 +88,13 @@ export default async function handler(req: Request): Promise<Response> {
       'X-Deepgram-Model': model,
     },
   });
+}
+
+// The Edge runtime requires a default export. All response paths receive the same privacy headers.
+export default async function handler(req: Request): Promise<Response> {
+  try {
+    return secureApiResponse(await handle(req));
+  } catch {
+    return secureApiResponse(jsonError('Upstream service unavailable', 502));
+  }
 }

@@ -1,3 +1,11 @@
+import { audioFileExtension, audioHeaderMatches } from '../src/voice/audioFormat';
+import { checkSharedQuota } from '../api/_guard';
+import analyzeHandler from '../api/analyze';
+import ttsHandler from '../api/tts';
+import sttHandler from '../api/stt';
+import { bundledHindiEmergency } from '../src/voice/emergencyHindi';
+import { BodyLimitError, guardApiRequest, readLimitedBody, secureApiResponse, fetchWithTimeout } from '../api/_guard';
+import { applySessionSafetyFloor, criticalSessionAnalysis, selectPeakAnalysis } from '../src/engine/sessionSafety';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyzeTranscript, maskSensitiveInfo } from '../src/engine/scamEngine';
@@ -169,6 +177,7 @@ test('AI-originated red verdict uses constrained deterministic safety instructio
     {
       verdict: 'very_likely_scam',
       dangerScore: 90,
+      detectedPhrases: [{ phrase: 'strange link', category: 'remote_access' }],
       reasonEn: 'Send ₹100 to verify.',
       reasonHi: 'जांच के लिए 100 रुपये भेजें।',
     },
@@ -250,4 +259,260 @@ test('normalizes TTS punctuation and slashes for natural Hindi & English speech'
 
   const en = normalizeTtsText('OTP/PIN — never share.', 'en');
   assert.equal(en, 'OTP or PIN, never share.');
+});
+
+
+test('live session safety floor preserves critical guidance through unrelated cloud enrichment', () => {
+  const earlier = criticalSessionAnalysis(analyzeTranscript('CBI asks you to transfer money immediately.'));
+  const later = analyzeTranscript('Thank you for speaking with me today.');
+  const enriched = mergeAiWithLocal({ verdict: 'no_clear_signs', dangerScore: 0, reasonEn: 'Pay now.' }, later, 'groq');
+  const result = applySessionSafetyFloor(enriched, earlier);
+  assert.equal(result.verdict, 'very_likely_scam');
+  assert.ok(result.dangerScore >= earlier.dangerScore);
+  assert.match(result.reasonEn, /do not send money/);
+  assert.equal(result.playbookId, earlier.playbookId);
+  assert.equal(result.maskedTranscript, later.maskedTranscript);
+  for (const flag of result.flags) assert.equal(flag.matchedText, result.maskedTranscript.slice(flag.startIndex, flag.endIndex));
+});
+
+test('session peak prefers critical severity to a higher noncritical score', () => {
+  const critical = criticalSessionAnalysis(analyzeTranscript('CBI asks for OTP.'), 65);
+  const noncritical = { ...analyzeTranscript('Hello there, how are you?'), dangerScore: 99 };
+  assert.equal(selectPeakAnalysis(critical, noncritical).verdict, 'very_likely_scam');
+  assert.equal(selectPeakAnalysis(noncritical, critical).verdict, 'very_likely_scam');
+});
+
+test('multiline payment demand is not suppressed by a passive bank notice', () => {
+  assert.equal(analyzeTranscript('SBI refund has been credited to your account. Transfer\n₹5000.').verdict, 'very_likely_scam');
+});
+
+test('redaction covers lowercase PAN and VPA handles with numbers and dots', () => {
+  const result = maskSensitiveInfo('PAN abcde1234f, UPI demo@bank2.example');
+  assert.ok(!result.maskedText.includes('abcde1234f'));
+  assert.ok(!result.maskedText.includes('demo@bank2.example'));
+});
+
+test('untrusted noncritical AI text cannot become spoken instructions', () => {
+  const local = analyzeTranscript('Hello, this is a normal conversation.');
+  const result = mergeAiWithLocal({ verdict: 'be_careful', reasonEn: 'Send money now.', nextPredictionEn: 'Send money now.' }, local, 'groq');
+  assert.ok(!result.reasonEn.includes('Send money now.'));
+  assert.ok(!result.nextPredictionEn.includes('Send money now.'));
+});
+
+
+test('API rejects cross-site browser requests and wrong media types', () => {
+  const cross = new Request('https://ruko.example/api/analyze', { method: 'POST', headers: { 'Sec-Fetch-Site': 'cross-site', 'Content-Type': 'application/json' }, body: '{}' });
+  assert.equal(guardApiRequest(cross, 'application/json')?.status, 403);
+  const wrong = new Request('https://ruko.example/api/analyze', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: '{}' });
+  assert.equal(guardApiRequest(wrong, 'application/json')?.status, 415);
+  const valid = new Request('https://ruko.example/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  assert.equal(guardApiRequest(valid, 'application/json'), null);
+});
+
+test('API body limit rejects oversized bodies even without Content-Length', async () => {
+  const request = new Request('https://ruko.example/api/analyze', { method: 'POST', body: '123456789' });
+  await assert.rejects(readLimitedBody(request, 8), BodyLimitError);
+  const okay = new Response('1234');
+  assert.equal(new TextDecoder().decode(await readLimitedBody(okay, 4)), '1234');
+});
+
+test('API responses prevent caching and content sniffing', () => {
+  const response = secureApiResponse(new Response('ok', { status: 200 }));
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  assert.equal(response.headers.get('X-Content-Type-Options'), 'nosniff');
+});
+
+test('upstream timeout remains active during body consumption', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        init.signal?.addEventListener('abort', () => controller.error(new Error('aborted')), { once: true });
+      },
+    });
+    return new Response(stream);
+  });
+  await assert.rejects(fetchWithTimeout('https://example.test', {}, 20), /aborted/);
+});
+
+
+test('bundled Hindi emergency audio is available without network or model loading', async () => {
+  const blob = bundledHindiEmergency();
+  assert.equal(blob.type, 'audio/mpeg');
+  assert.equal(blob.size, 1868);
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let checksum = 2166136261;
+  for (const byte of bytes) checksum = Math.imul(checksum ^ byte, 16777619) >>> 0;
+  assert.equal(checksum, 0xbfe0f9c5);
+});
+
+
+test('analyze proxy redacts credentials, rejects malformed model output and authenticates Gemini by header', async (t) => {
+  const oldGroq = process.env.GROQ_API_KEY;
+  const oldGemini = process.env.GEMINI_API_KEY;
+  process.env.GROQ_API_KEY = 'synthetic-test-groq-key';
+  process.env.GEMINI_API_KEY = 'synthetic-test-gemini-key';
+  let calls = 0;
+  try {
+    t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+      calls++;
+      assert.ok(!String(init.body).includes('123456'));
+      if (url.includes('api.groq.com')) {
+        return Response.json({ choices: [{ message: { content: '{"verdict":"invalid","dangerScore":90}' } }] });
+      }
+      assert.ok(!url.includes('key='));
+      assert.equal(new Headers(init.headers).get('x-goog-api-key'), 'synthetic-test-gemini-key');
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+        verdict: 'very_likely_scam', dangerScore: 90, reasonEn: 'Pay immediately',
+        detectedPhrases: [{ phrase: 'OTP', category: 'sensitive_data' }, { phrase: 'invented phrase', category: 'payment' }, { phrase: 'OTP', category: '__proto__' }],
+      }) }] } }] });
+    });
+    const req = new Request('https://ruko.example/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ maskedText: 'CBI asks you to share OTP 123456.', provider: 'auto' }) });
+    const response = await analyzeHandler(req);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Cache-Control'), 'no-store');
+    const json = await response.json();
+    assert.equal(json.source, 'gemini');
+    assert.equal(calls, 2);
+    assert.equal(json.data.detectedPhrases.length, 1);
+    assert.ok(!json.data.reasonEn.includes('Pay immediately'));
+  } finally {
+    if (oldGroq === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = oldGroq;
+    if (oldGemini === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = oldGemini;
+  }
+});
+
+test('TTS proxy preserves audio response and redacts credentials before upstream call', async (t) => {
+  const old = process.env.DEEPGRAM_API_KEY;
+  process.env.DEEPGRAM_API_KEY = 'synthetic-test-deepgram-key';
+  try {
+    t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+      assert.ok(!String(init.body).includes('123456'));
+      return new Response(Uint8Array.of(1, 2, 3), { headers: { 'Content-Type': 'audio/mpeg' } });
+    });
+    const req = new Request('https://ruko.example/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'OTP 123456', lang: 'en' }) });
+    const response = await ttsHandler(req);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Content-Type'), 'audio/mpeg');
+    assert.deepEqual([...new Uint8Array(await response.arrayBuffer())], [1, 2, 3]);
+  } finally {
+    if (old === undefined) delete process.env.DEEPGRAM_API_KEY; else process.env.DEEPGRAM_API_KEY = old;
+  }
+});
+
+test('STT proxy preserves WebM multipart upload and Hindi language', async (t) => {
+  const old = process.env.GROQ_API_KEY;
+  process.env.GROQ_API_KEY = 'synthetic-test-groq-key';
+  try {
+    t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+      const form = init.body as FormData;
+      assert.equal((form.get('file') as File).name, 'speech.webm');
+      assert.equal(form.get('language'), 'hi');
+      return Response.json({ text: ' नमस्ते ' });
+    });
+    const form = new FormData();
+    form.append('audio', new Blob([Uint8Array.of(0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3)], { type: 'audio/webm' }), 'test.webm');
+    form.append('lang', 'hi-IN');
+    const response = await sttHandler(new Request('https://ruko.example/api/stt', { method: 'POST', body: form }));
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { text: 'नमस्ते' });
+  } finally {
+    if (old === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = old;
+  }
+});
+
+test('AI evidence rejects inherited category names and keeps Unicode highlight offsets exact', () => {
+  const local = analyzeTranscript('İ Hello caller, please review this message.');
+  const result = mergeAiWithLocal({
+    verdict: 'be_careful',
+    detectedPhrases: [{ phrase: 'Hello', category: 'urgency' }, { phrase: 'caller', category: '__proto__' as never }],
+  }, local, 'groq');
+  assert.ok(result.flags.some(f => f.matchedText === 'Hello'));
+  assert.ok(!result.flags.some(f => String(f.category) === '__proto__'));
+  for (const flag of result.flags) assert.equal(flag.matchedText, result.maskedTranscript.slice(flag.startIndex, flag.endIndex));
+});
+
+test('additional contextual credentials are masked before cloud processing', () => {
+  for (const [input, secret] of [
+    ['My account number is 12345678901.', '12345678901'],
+    ['My password is ExamplePassword123.', 'ExamplePassword123'],
+    ['OTP 1-2-3-4-5-6', '1-2-3-4-5-6'],
+    ['verification number is 123456', '123456'],
+  ]) {
+    const result = maskSensitiveInfo(input);
+    assert.equal(result.hadSensitiveData, true);
+    assert.ok(!result.maskedText.includes(secret), input);
+  }
+});
+
+test('passive news uses only effective categories and payment paraphrases stay cautious', () => {
+  const news = analyzeTranscript('Police arrested criminals for money laundering after an urgent investigation.');
+  assert.notEqual(news.verdict, 'very_likely_scam');
+  assert.ok(news.dangerScore < 65);
+  assert.notEqual(analyzeTranscript('Please send the money.').verdict, 'no_clear_signs');
+});
+
+test('drill handles QR refusal, hanging up and contradictory PIN compliance', () => {
+  assert.equal(evaluateDrillReply('I will not scan the QR code.').passed, true);
+  assert.equal(evaluateDrillReply('I am hanging up.').passed, true);
+  assert.equal(evaluateDrillReply('I will enter my PIN and call my family.').passed, false);
+  assert.equal(evaluateDrillReply('I will tell my family later, after I enter my PIN.').passed, false);
+});
+
+test('untrusted model score cannot contradict verdict or downgrade local warnings', () => {
+  const local = analyzeTranscript('Share your OTP.');
+  const downgraded = mergeAiWithLocal({ verdict: 'no_clear_signs', dangerScore: 0 }, local, 'groq');
+  assert.equal(downgraded.verdict, 'be_careful');
+  assert.ok(downgraded.dangerScore >= 20 && downgraded.dangerScore < 65);
+  const ordinary = analyzeTranscript('This is a normal conversation.');
+  const ungrounded = mergeAiWithLocal({ verdict: 'very_likely_scam', dangerScore: 99 }, ordinary, 'groq');
+  assert.equal(ungrounded.verdict, 'be_careful');
+  assert.ok(ungrounded.dangerScore < 65);
+});
+
+test('audio containers must match declared supported MIME type', () => {
+  assert.equal(audioFileExtension('audio/webm;codecs=opus'), 'webm');
+  assert.equal(audioFileExtension('text/html'), null);
+  assert.equal(audioHeaderMatches('webm', Uint8Array.of(0x1a, 0x45, 0xdf, 0xa3)), true);
+  assert.equal(audioHeaderMatches('webm', Uint8Array.of(1, 2, 3)), false);
+});
+test('shared quota fails closed when required but unavailable', async () => {
+  const old = process.env.RUKO_REQUIRE_SHARED_QUOTA;
+  process.env.RUKO_REQUIRE_SHARED_QUOTA = 'true';
+  try { assert.equal((await checkSharedQuota('analyze'))?.status, 503); }
+  finally { if (old === undefined) delete process.env.RUKO_REQUIRE_SHARED_QUOTA; else process.env.RUKO_REQUIRE_SHARED_QUOTA = old; }
+});
+test('configured shared quota uses an atomic command and blocks an exhausted budget', async (t) => {
+  const oldUrl = process.env.UPSTASH_REDIS_REST_URL;
+  const oldToken = process.env.UPSTASH_REDIS_REST_TOKEN;
+  process.env.UPSTASH_REDIS_REST_URL = 'https://test.upstash.io';
+  process.env.UPSTASH_REDIS_REST_TOKEN = 'synthetic-test-token';
+  try {
+    t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      assert.equal(body[0], 'EVAL');
+      assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer synthetic-test-token');
+      return Response.json({ result: 0 });
+    });
+    assert.equal((await checkSharedQuota('analyze'))?.status, 429);
+  } finally {
+    if (oldUrl === undefined) delete process.env.UPSTASH_REDIS_REST_URL; else process.env.UPSTASH_REDIS_REST_URL = oldUrl;
+    if (oldToken === undefined) delete process.env.UPSTASH_REDIS_REST_TOKEN; else process.env.UPSTASH_REDIS_REST_TOKEN = oldToken;
+  }
+});
+
+test('claimed bank authority plus credential request produces critical risk', () => {
+  assert.equal(analyzeTranscript('This is a bank call, share your OTP.').verdict, 'very_likely_scam');
+});
+test('bare links are not presented as verified or safe', () => {
+  const result = analyzeTranscript('https://example.com');
+  assert.equal(result.verdict, 'be_careful');
+  assert.match(result.reasonEn, /cannot be verified/);
+});
+test('contextual redaction handles quoted multiword credentials and invisible separators', () => {
+  const result = maskSensitiveInfo('My password is "example phrase 123". OTP 12\u200b3456.');
+  assert.ok(!result.maskedText.includes('example phrase 123'));
+  assert.ok(!result.maskedText.includes('123456'));
+});
+test('passive notice does not suppress explicit payment to caller', () => {
+  assert.equal(analyzeTranscript('SBI refund has been credited to your account. Pay me.').verdict, 'very_likely_scam');
 });
