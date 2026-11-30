@@ -161,6 +161,7 @@ export class VoiceListener {
 
     const autoRestart = Boolean(options.autoRestart);
     let accumulatedFinal = '';
+    const bound = (text: string) => autoRestart ? text.slice(-MAX_TRANSCRIPT_CHARS) : text.slice(0, MAX_TRANSCRIPT_CHARS);
 
     const isStale = () => mySession !== this.sessionId || this.aborted;
 
@@ -204,32 +205,46 @@ export class VoiceListener {
       if (!this.active || isStale()) return;
 
       const rec = new Ctor();
+      const priorFinal = accumulatedFinal;
+      const slots = new Map<number, { text: string; final: boolean }>();
+      this.recognition = rec;
       rec.lang = options.lang ?? 'hi-IN';
       rec.continuous = options.continuous ?? true;
       rec.interimResults = true;
       rec.maxAlternatives = 1;
 
       rec.onresult = (event) => {
-        if (!this.active || isStale() || options.shouldAcceptSpeech?.() === false) return;
-        resetSilenceTimer(options.silenceMs ?? 1500);
+        if (isStale() || this.endFired || this.recognition !== rec) return;
+        const accept = options.shouldAcceptSpeech?.() !== false;
+        if (!accept) {
+          for (let i = event.resultIndex; i < event.results.length; i++) slots.delete(i);
+          return;
+        }
+        if (this.active) resetSilenceTimer(options.silenceMs ?? 1500);
 
-        let interim = '';
+        // Recognition events are indexed snapshots, not append-only deltas.
+        for (const i of slots.keys()) if (i >= event.results.length) slots.delete(i);
         for (let i = event.resultIndex; i < event.results.length; i++) {
           const res = event.results[i];
-          const piece = res[0]?.transcript ?? '';
-          if (res.isFinal) {
-            const next = accumulatedFinal + (accumulatedFinal ? ' ' : '') + piece.trim();
-            accumulatedFinal = autoRestart ? next.slice(-MAX_TRANSCRIPT_CHARS) : next.slice(0, MAX_TRANSCRIPT_CHARS);
-          } else {
-            interim += piece;
-          }
+          slots.set(i, { text: (res[0]?.transcript ?? '').trim(), final: res.isFinal });
         }
-        const combined = [accumulatedFinal, interim.trim()].filter(Boolean).join(' ');
-        callbacks.onTranscript(autoRestart ? combined.slice(-MAX_TRANSCRIPT_CHARS) : combined.slice(0, MAX_TRANSCRIPT_CHARS), interim.length === 0, accumulatedFinal);
+        const ordered = [...slots.entries()].sort((a, b) => a[0] - b[0]).map(([, slot]) => slot);
+        const join = (parts: string[]) => parts.filter(Boolean).reduce((out, part) => {
+          // Some mobile recognizers emit growing cumulative hypotheses as new slots.
+          // Replace only a strict whole-prefix extension; preserve standalone repetitions.
+          const normalized = part.replace(/\s+/g, ' ');
+          if (out && normalized.startsWith(out + ' ')) return normalized;
+          return out ? out + ' ' + normalized : normalized;
+        }, '');
+        const final = join(ordered.filter(slot => slot.final).map(slot => slot.text));
+        const current = join(ordered.map(slot => slot.text));
+        accumulatedFinal = bound([priorFinal, final].filter(Boolean).join(' '));
+        const combined = bound([priorFinal, current].filter(Boolean).join(' '));
+        callbacks.onTranscript(combined, ordered.every(slot => slot.final), accumulatedFinal);
       };
 
       rec.onerror = (event) => {
-        if (isStale() || this.endFired) return;
+        if (isStale() || this.endFired || this.recognition !== rec) return;
 
         // In live continuous mode, ignore transient no-speech/aborted and keep listening
         if (autoRestart && (event.error === 'no-speech' || event.error === 'aborted')) {
@@ -253,7 +268,7 @@ export class VoiceListener {
       };
 
       rec.onend = () => {
-        if (isStale() || this.endFired) return;
+        if (isStale() || this.endFired || this.recognition !== rec) return;
         if (autoRestart && this.active) {
           scheduleRestart();
           return;
@@ -266,7 +281,6 @@ export class VoiceListener {
 
       try {
         rec.start();
-        this.recognition = rec;
       } catch {
         if (autoRestart && this.active) {
           scheduleRestart();
@@ -401,7 +415,6 @@ export class VoiceListener {
         }
       }, 200);
     }
-    this.recognition = null;
   }
 
   /** Immediately cancels listening without firing onEnd (used on unmount / Clear / Back). */
