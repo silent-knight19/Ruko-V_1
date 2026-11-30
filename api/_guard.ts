@@ -62,15 +62,16 @@ export async function checkSharedQuota(scope: 'analyze' | 'tts' | 'stt', req?: R
   const minuteLimit = { analyze: 25, tts: 40, stt: 10 }[scope];
   const forwarded = req?.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '';
   const client = /^[0-9a-fA-F:.]{1,64}$/.test(forwarded) ? forwarded.toLowerCase() : 'unknown';
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token + ':' + client));
-  const clientKey = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
   const clientLimit = { analyze: 15, tts: 25, stt: 8 }[scope];
   const script = "local d=tonumber(redis.call('GET',KEYS[1]) or '0'); local m=tonumber(redis.call('GET',KEYS[2]) or '0'); local c=tonumber(redis.call('GET',KEYS[3]) or '0'); if d>=tonumber(ARGV[1]) or m>=tonumber(ARGV[2]) or c>=tonumber(ARGV[3]) then return 0 end; local a=redis.call('INCR',KEYS[1]); local b=redis.call('INCR',KEYS[2]); if a==1 then redis.call('EXPIRE',KEYS[1],172800) end; if b==1 then redis.call('EXPIRE',KEYS[2],120) end; local x=redis.call('INCR',KEYS[3]); if x==1 then redis.call('EXPIRE',KEYS[3],120) end; return 1";
   try {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token + ':' + client));
+    const clientKey = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
     const endpoint = new URL(url);
     if (endpoint.protocol !== 'https:' || !endpoint.hostname.endsWith('.upstash.io') || endpoint.username || endpoint.password) throw new Error('Invalid quota URL');
     const response = await fetchWithTimeout(endpoint.origin, {
       method: 'POST',
+      signal: req?.signal,
       headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
       body: JSON.stringify(['EVAL', script, '3', 'ruko:{quota:' + scope + '}:day:' + day, 'ruko:{quota:' + scope + '}:minute:' + minute, 'ruko:{quota:' + scope + '}:client:' + minute + ':' + clientKey, String(limit), String(minuteLimit), String(clientLimit)]),
       redirect: 'error',
