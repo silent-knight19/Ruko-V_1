@@ -213,7 +213,9 @@ export class VoiceListener {
       this.recognition = rec;
       rec.lang = options.lang ?? 'hi-IN';
       rec.continuous = options.continuous ?? true;
-      rec.interimResults = true;
+      // Chromium Android continuous mode promotes native partial results to finals.
+      // Request only final results there; retain continuous dictation and desktop interim UX.
+      rec.interimResults = !(rec.continuous && /Android/i.test(typeof navigator === 'undefined' ? '' : navigator.userAgent));
       rec.maxAlternatives = 1;
 
       rec.onresult = (event) => {

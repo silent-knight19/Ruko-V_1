@@ -614,3 +614,24 @@ test('mobile speech snapshots reconcile cumulative Hindi and preserve distinct r
     else Reflect.deleteProperty(globalThis, 'window');
   }
 });
+
+
+test('Android continuous recognition requests final-only results without disabling dictation', async () => {
+ const { VoiceListener } = await import('../src/voice/sttService');
+ let rec: any;
+ class MockRecognition { constructor() { rec = this; } start() {} stop() {} abort() {} }
+ const w = Object.getOwnPropertyDescriptor(globalThis, 'window');
+ const n = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+ const listener = new VoiceListener();
+ try {
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { SpeechRecognition: MockRecognition, setTimeout, clearTimeout } });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'Mozilla/5.0 (Linux; Android 16)' } });
+  listener.start({ continuous: true, autoRestart: true }, { onTranscript() {}, onEnd() {}, onError() {} });
+  assert.equal(rec.continuous, true);
+  assert.equal(rec.interimResults, false);
+ } finally {
+  listener.abort();
+  if (w) Object.defineProperty(globalThis, 'window', w); else Reflect.deleteProperty(globalThis, 'window');
+  if (n) Object.defineProperty(globalThis, 'navigator', n); else Reflect.deleteProperty(globalThis, 'navigator');
+ }
+});
