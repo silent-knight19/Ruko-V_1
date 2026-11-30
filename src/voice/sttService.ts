@@ -16,6 +16,8 @@ interface SpeechRecognitionInstance {
   onresult: ((event: SpeechRecognitionResultEvent) => void) | null;
   onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
+  onspeechstart: (() => void) | null;
+  onspeechend: (() => void) | null;
   start: () => void;
   stop: () => void;
   abort: () => void;
@@ -161,6 +163,7 @@ export class VoiceListener {
 
     const autoRestart = Boolean(options.autoRestart);
     let accumulatedFinal = '';
+    let speechActive = false;
     const bound = (text: string) => autoRestart ? text.slice(-MAX_TRANSCRIPT_CHARS) : text.slice(0, MAX_TRANSCRIPT_CHARS);
 
     const isStale = () => mySession !== this.sessionId || this.aborted;
@@ -184,7 +187,7 @@ export class VoiceListener {
     };
 
     const resetSilenceTimer = (ms: number) => {
-      if (autoRestart || ms <= 0 || isStale()) return;
+      if (autoRestart || speechActive || ms <= 0 || isStale()) return;
       if (this.silenceTimer) window.clearTimeout(this.silenceTimer);
       this.silenceTimer = window.setTimeout(() => {
         triggerFinish();
@@ -217,6 +220,18 @@ export class VoiceListener {
       // Request only final results there; retain continuous dictation and desktop interim UX.
       rec.interimResults = !(rec.continuous && /Android/i.test(typeof navigator === 'undefined' ? '' : navigator.userAgent));
       rec.maxAlternatives = 1;
+      speechActive = false;
+      rec.onspeechstart = () => {
+        if (!this.active || isStale() || this.recognition !== rec) return;
+        speechActive = true;
+        if (this.silenceTimer !== null) window.clearTimeout(this.silenceTimer);
+        this.silenceTimer = null;
+      };
+      rec.onspeechend = () => {
+        if (!this.active || isStale() || this.recognition !== rec) return;
+        speechActive = false;
+        resetSilenceTimer(options.silenceMs ?? 1500);
+      };
 
       rec.onresult = (event) => {
         if (isStale() || this.endFired || this.recognition !== rec) return;
@@ -227,7 +242,13 @@ export class VoiceListener {
           }
           return;
         }
-        if (this.active) resetSilenceTimer(options.silenceMs ?? 1500);
+        // Final-only Android results may arrive long after speech begins.
+        // Never infer silence from result delivery in that mode.
+        if (this.active && rec.interimResults) resetSilenceTimer(options.silenceMs ?? 1500);
+        else if (this.active && this.silenceTimer !== null) {
+          window.clearTimeout(this.silenceTimer);
+          this.silenceTimer = null;
+        }
 
         // Recognition events are indexed snapshots, not append-only deltas.
         for (const i of slots.keys()) if (i >= event.results.length) slots.delete(i);
@@ -300,7 +321,7 @@ export class VoiceListener {
 
     bootRecognition();
 
-    if (!autoRestart) resetSilenceTimer(options.initialWaitMs ?? 4500);
+    if (!autoRestart && this.recognition?.interimResults) resetSilenceTimer(options.initialWaitMs ?? 4500);
     if (options.maxMs) this.maxTimer = window.setTimeout(triggerFinish, options.maxMs);
     return true;
   }
