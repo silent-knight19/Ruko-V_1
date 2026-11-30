@@ -97,7 +97,7 @@ const CATEGORY_RULES: CategoryRule[] = [
 
 // Negation / safety-advice phrases (e.g. "किसी OTP की जरूरत नहीं", "never share your OTP", "do not share it")
 const NEGATED_OTP_PATTERN =
-  /(?:never(?:\s+to)?|do not|don'?t|not to|no need to)\s+(?:share|give|send|tell|enter|ask(?:s|ing)?\s+for)\s+(?:any\s+|your\s+)?(?:otp|pin|cvv|password|upi\s*pin|it)(?:\s+with\s+anyone)?|(?:otp|pin|पैसे|ओटीपी|पिन)\s*(?:की जरूरत नहीं|नहीं चाहिए|न दें|मत बताएं|नहीं मांगता|not required|no need)/gi;
+  /(?:never(?:\s+to)?|do not|don'?t|not to|no need to)\s+(?:share|give|send|tell|enter|ask(?:s|ing)?\s+for)\s+(?:(?:any\s+|your\s+)?(?:otp|pin|cvv|password|upi\s*pin|it)(?:\s+with\s+(?:anyone|anybody))?|with\s+(?:anyone|anybody))|(?:otp|pin|cvv|password)\s+(?:kisi\s+ko\s+)?(?:share\s+na\s+kar(?:ein|en)|mat\s+bata(?:yein|na|o)|mat\s+do)|(?:otp|pin|पैसे|ओटीपी|पिन)\s*(?:की जरूरत नहीं|नहीं चाहिए|न दें|मत बताएं|नहीं मांगता|not required|no need)/gi;
 
 export function maskSensitiveInfo(text: string): {
   maskedText: string;
@@ -105,7 +105,18 @@ export function maskSensitiveInfo(text: string): {
 } {
   let hadSensitiveData = false;
   // Strip invisible format characters that can split otherwise recognizable credentials.
-  let masked = text.replace(/[\u200B-\u200D\u2060\uFEFF]/g, '');
+  let masked = text.replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').replace(/\bo\s*\.?\s*t\s*\.?\s*p\b/gi, 'OTP');
+
+  // Explicit credential declarations only; never consume a demand verb as a password.
+  masked = masked.replace(/((?:\bpassword\b|पासवर्ड)\s+(?:mera|meri|मेरा|मेरी)\s+)([^\s,;।!?]+)(?=\s+(?:hai\b|है))/gi, (_m, prefix: string) => {
+    hadSensitiveData = true;
+    return prefix + '[PASSWORD-MASKED]';
+  });
+  // Transactional codes may follow an amount; stop at sentence boundaries.
+  masked = masked.replace(/((?<![\p{L}\p{N}])(?:otp|one[- ]time password|ओटीपी)(?![\p{L}\p{N}])[^.!?।\r\n;]{0,60}?(?:\bis\b|:|है)\s*)([0-9०-९]{4,8})(?![0-9०-९])/giu, (_m, prefix: string) => {
+    hadSensitiveData = true;
+    return prefix + '[XXXX]';
+  });
 
   // Contextual credentials before generic numeric patterns to avoid partial masking.
   masked = masked.replace(/((?:\b(?:bank\s+)?account\s*(?:number|no\.?)\b|खाता\s*नंबर|अकाउंट\s*नंबर)\s*(?:is|है|[:=])?\s*)((?:[0-9०-९][\s-]?){8,17}[0-9०-९])(?![0-9०-९])/gi, (_m, prefix: string) => {
@@ -190,7 +201,7 @@ export function maskSensitiveInfo(text: string): {
 
   // Mask spoken Hindi/English digit sequences after or before OTP/PIN (with spaces, commas, hyphens, or punctuation)
   const spokenDigitSeq =
-    '(?:(?:शून्य|एक|दो|तीन|चार|पांच|पाँच|छह|सात|आठ|नौ|zero|one|two|three|four|five|six|seven|eight|nine)(?:[\\s,।.!?-]+|$)){4,6}';
+    '(?:(?:shunya|ek|do|teen|char|chaar|paanch|panch|chhe|chhah|saat|aath|nau|शून्य|एक|दो|तीन|चार|पांच|पाँच|छह|सात|आठ|नौ|zero|one|two|three|four|five|six|seven|eight|nine)(?:[\\s,।.!?-]+|$)){4,6}';
   masked = masked.replace(
     new RegExp(`((?:otp|pin|ओटीपी|पिन)[^0-9०-९]{0,24}?)(${spokenDigitSeq})`, 'gi'),
     (_m, prefix: string) => {
@@ -345,7 +356,7 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
     nonNegatedText = nonNegatedText.slice(0, ns) + ' ' + nonNegatedText.slice(ne);
   }
   const hasExplicitCredentialDemand =
-    /\b(tell|give|send|share|enter|provide|verify|confirm|read|dictate)\b|(?:बताओ|बताइए|बताएं|दीजिए|दो|भेजो|भेजें|डालें|डालो)/i.test(
+    /\b(tell|give|send|share|enter|provide|verify|confirm|read|dictate|batao|batayein|batana|bhejo|bhejna|dijiye)\b|(?:बताओ|बताइए|बताएं|दीजिए|दो|भेजो|भेजें|डालें|डालो)/i.test(
       nonNegatedText
     );
   const hasExplicitPaymentDemand =
@@ -355,10 +366,15 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
     );
 
   // Passive informational/news notices without any demand or coercion
+  const isTransactionalOtpSms =
+    negatedSpans.length > 0 &&
+    /(?:otp|one[- ]time password|ओटीपी)[^.!?।\r\n;]{0,60}(?:\bis\b|:|है)\s*\[XXXX\]/i.test(maskedText) &&
+    !rawCategories.some(c => ['fear', 'urgency', 'isolation', 'remote_access'].includes(c));
   const isPassiveNotice =
+    (isTransactionalOtpSms ||
     /(?:has been\s+(?:credited|debited|received|completed|processed)|transfer\s+completed\s+successfully|credited\s+to\s+your\s+account|arrested\s+(?:criminals|accused|suspects|gang))/i.test(
       nonNegatedText
-    ) &&
+    )) &&
     !hasExplicitCredentialDemand &&
     !hasExplicitPaymentDemand &&
     !rawCategories.includes('isolation') &&
@@ -391,6 +407,7 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
   if (hadSensitiveData && !isInformationalOtpWarning) dangerScore += 20;
   dangerScore = Math.min(100, dangerScore);
 
+  const directCredentialRequest = /(?:\b(?:otp|pin|cvv|password)\b|ओटीपी|पिन|पासवर्ड)\s+(?:batao|batayein|bhejo|बताओ|बताइए|भेजो)(?![\p{L}\p{M}])/iu.test(nonNegatedText) && categoriesPresent.includes('sensitive_data');
   const hasCriticalAsk =
     (categoriesPresent.includes('payment') && !isPassiveNotice) ||
     (categoriesPresent.includes('sensitive_data') && !isInformationalOtpWarning) ||
@@ -402,7 +419,7 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
     categoriesPresent.includes('isolation');
 
   let verdict: VerdictLevel = 'no_clear_signs';
-  if ((hasCriticalAsk && hasPressure) || categoriesPresent.length >= 3 || dangerScore >= 65) {
+  if (directCredentialRequest || (hasCriticalAsk && hasPressure) || categoriesPresent.length >= 3 || dangerScore >= 65) {
     verdict = 'very_likely_scam';
   } else if (!isInformationalOtpWarning && (categoriesPresent.length >= 1 || dangerScore >= 20)) {
     verdict = 'be_careful';

@@ -532,3 +532,39 @@ test('upstream fetch propagates caller cancellation', async (t) => {
   caller.abort();
   await assert.rejects(pending, /caller cancelled/);
 });
+
+test('transactional OTP notices redact codes without treating sender names as authentication', () => {
+  for (const input of [
+    'Your HDFC OTP for transaction of Rs 500 is 482913. Do not share with anyone.',
+    'SBI OTP for transaction of Rs 900 is 482913. Never share your OTP.',
+    'आपका ओटीपी लेनदेन के लिए है ४८२९१३। OTP मत बताएं',
+  ]) {
+    const result = analyzeTranscript(input);
+    assert.ok(!/482913|४८२९१३/.test(result.maskedTranscript));
+    assert.notEqual(result.verdict, 'very_likely_scam', input);
+  }
+});
+
+test('transactional format cannot suppress coercion or explicit credential requests', () => {
+  const base = 'Your HDFC OTP for transaction of Rs 500 is 482913. Do not share with anyone. ';
+  for (const suffix of ['Police will arrest you immediately.', 'OTP batao.', 'Share your OTP now.', 'Install AnyDesk and stay on video.']) {
+    const result = analyzeTranscript(base + suffix);
+    assert.notEqual(result.verdict, 'no_clear_signs', suffix);
+    assert.ok(!result.maskedTranscript.includes('482913'));
+  }
+});
+
+test('Hinglish credential declarations are masked without erasing imperative evidence', () => {
+  assert.ok(!maskSensitiveInfo('password mera abc123 hai').maskedText.includes('abc123'));
+  for (const input of ['password batao', 'password reset required', 'password verification pending']) {
+    assert.equal(maskSensitiveInfo(input).maskedText, input);
+  }
+  assert.equal(analyzeTranscript('o t p batao').verdict, 'very_likely_scam');
+  assert.ok(!maskSensitiveInfo('OTP char aath do teen').maskedText.includes('char aath do teen'));
+});
+
+test('Hinglish safety advice does not erase a subsequent credential demand', () => {
+  const advice = 'Police advisory: digital arrest scam se bachne ke liye kabhi OTP share na karein.';
+  assert.notEqual(analyzeTranscript(advice).verdict, 'very_likely_scam');
+  assert.equal(analyzeTranscript(advice + ' OTP batao.').verdict, 'very_likely_scam');
+});
