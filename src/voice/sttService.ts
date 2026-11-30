@@ -196,6 +196,9 @@ export class VoiceListener {
       if (this.restartTimer) window.clearTimeout(this.restartTimer);
       this.restartTimer = window.setTimeout(() => {
         if (this.active && !isStale()) {
+          const previous = this.recognition;
+          this.recognition = null;
+          try { previous?.abort(); } catch { /* already ended */ }
           bootRecognition();
         }
       }, 250);
@@ -217,7 +220,9 @@ export class VoiceListener {
         if (isStale() || this.endFired || this.recognition !== rec) return;
         const accept = options.shouldAcceptSpeech?.() !== false;
         if (!accept) {
-          for (let i = event.resultIndex; i < event.results.length; i++) slots.delete(i);
+          for (let i = event.resultIndex; i < event.results.length; i++) {
+            if (!slots.get(i)?.final) slots.delete(i);
+          }
           return;
         }
         if (this.active) resetSilenceTimer(options.silenceMs ?? 1500);
@@ -398,6 +403,13 @@ export class VoiceListener {
       } catch {
         // Ignore stop errors
       }
+      return;
+    }
+    if (this.active && !this.recognition && !this.mediaRecorder) {
+      // Permission may still be pending; invalidate the session and release late streams.
+      const callbacks = this.currentCallbacks;
+      this.abort();
+      callbacks?.onEnd();
       return;
     }
     if (this.active) {
