@@ -635,3 +635,32 @@ test('Android continuous recognition requests final-only results without disabli
   if (n) Object.defineProperty(globalThis, 'navigator', n); else Reflect.deleteProperty(globalThis, 'navigator');
  }
 });
+
+
+test('Android final-only speech does not stop during delayed recognition results', async () => {
+ const { VoiceListener } = await import('../src/voice/sttService');
+ let rec: any; let stops = 0; let id = 0;
+ const timers = new Map<number, { fn: () => void; ms: number }>();
+ class MockRecognition { constructor() { rec = this; } start() {} stop() { stops++; } abort() {} }
+ const w = Object.getOwnPropertyDescriptor(globalThis, 'window');
+ const n = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+ const listener = new VoiceListener();
+ try {
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { SpeechRecognition: MockRecognition, setTimeout: (fn: () => void, ms: number) => { timers.set(++id, {fn, ms}); return id; }, clearTimeout: (key: number) => timers.delete(key) } });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'Android' } });
+  listener.start({ continuous: true, silenceMs: 1800, initialWaitMs: 5000, maxMs: 30000 }, { onTranscript() {}, onEnd() {}, onError() {} });
+  assert.deepEqual([...timers.values()].map(t => t.ms), [30000]);
+  rec.onspeechstart();
+  rec.onresult({resultIndex: 0, results: [{isFinal: true, 0: {transcript: 'मुझे कॉल आया'}}]});
+  assert.deepEqual([...timers.values()].map(t => t.ms), [30000]);
+  assert.equal(stops, 0);
+  rec.onspeechend();
+  assert.ok([...timers.values()].some(t => t.ms === 1800));
+  rec.onspeechstart();
+  assert.deepEqual([...timers.values()].map(t => t.ms), [30000]);
+ } finally {
+  listener.abort();
+  if (w) Object.defineProperty(globalThis, 'window', w); else Reflect.deleteProperty(globalThis, 'window');
+  if (n) Object.defineProperty(globalThis, 'navigator', n); else Reflect.deleteProperty(globalThis, 'navigator');
+ }
+});
