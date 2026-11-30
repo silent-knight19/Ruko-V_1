@@ -34,9 +34,9 @@ Open http://localhost:3000. No `.env` file or API keys are required. The contain
   Everyday Access track
 </p>
 
-> **Release status — 30 November 2026:** Security runtime hardening [PR #10](https://github.com/silent-knight19/Ruko-V_1/pull/10) is merged into `main` at [`5c08600`](https://github.com/silent-knight19/Ruko-V_1/commit/5c08600dbd065a32fac1b9c8db115c2eb6a50192). Its pre-merge CI and Vercel preview passed. Live production provider, Redis and browser validation remain outstanding.
+> **Release status — 30 November 2026:** [PR #11](https://github.com/silent-knight19/Ruko-V_1/pull/11) merged into `main` at [`3c48144`](https://github.com/silent-knight19/Ruko-V_1/commit/3c4814468a587b24eb749b3a08cde2ff2de4a518). Pre-merge CI, including keyless Docker startup, passed; the merge commit's Vercel deployment status is successful. Interactive browser, live provider and Redis verification remain outstanding.
 
-| 43/43 regression tests | 0 known npm vulnerabilities reported | 50 reachable revisions scanned | Vercel preview successful |
+| 47/47 regression tests | 0 known npm vulnerabilities reported | 63 reachable revisions scanned | Docker startup passed |
 | :---: | :---: | :---: | :---: |
 
 <sub>Evidence snapshot: 29 Nov 2026, candidate 0bf49cd. Results are scoped to the linked CI run, not a production security certification.</sub>
@@ -408,27 +408,33 @@ The architecture targets free-tier operation for a hackathon-scale workload. No 
 
 ### Verified candidate snapshot — 30 November 2026
 
-The PR #10 head at [`8d5d79a`](https://github.com/silent-knight19/Ruko-V_1/commit/8d5d79aeb2c7fbc074aace67ef901e67db7eaceb) completed the following checks in [GitHub Actions run 46349357074](https://github.com/silent-knight19/Ruko-V_1/actions/runs/46349357074):
+The PR #11 head at [`82211be`](https://github.com/silent-knight19/Ruko-V_1/commit/82211be36eecfe9e88e5f990637740e38c5ad5dc) completed the following checks in [GitHub Actions run #41](https://github.com/silent-knight19/Ruko-V_1/actions/runs/46356188910):
 
 | Verification | Observed result |
 | --- | --- |
 | Clean dependency install | Passed |
-| Automated regression suite | **43 passed / 0 failed** |
-| TypeScript + Vite build | Passed; Vite build reported 4.34 s |
+| Automated regression suite | **47 passed / 0 failed** |
+| TypeScript + Vite build | Passed |
 | Serverless API type checking | Passed |
 | Production npm audit | 0 known vulnerabilities reported |
 | Full npm audit | 0 known vulnerabilities reported |
-| High-signal Git history scan | 50 reachable revisions; no matches |
+| High-signal Git history scan | 63 reachable revisions; no matches |
 | Synthetic development-key canary check | No canary values found in production assets |
 | Vercel candidate preview | Successful commit deployment status |
+| Keyless Docker build and startup | Passed on Linux CI without `.env` or API keys |
+| Judge port and frontend assets | HTTP checks passed on port 3000: root HTML and compiled JavaScript |
+| Unconfigured cloud API | HTTP 503 response verified for `/api/analyze` |
+| Docker cleanup | Passed |
 
-The recorded build duration is from CI, not page-load latency. These results are tied to the linked revision and date; future changes and new advisories require fresh checks.
+Docker HTTP smoke checks do not establish interactive browser rendering or microphone functionality. These results are tied to the linked revision and date; future changes and new advisories require fresh checks.
 
 ### Regression coverage
 
 The [test suite](tests/ruko.test.ts) covers:
 
 - Hindi scam detection, benign banking/news cases and unrelated negation.
+- Transactional OTP redaction, Hinglish credential declarations, separated OTP letters and Romanized Hindi digits.
+- Mixed legitimate-looking notices and malicious instructions; sender names are not treated as authentication.
 - Exact transcript highlight offsets, including Unicode.
 - Credential masking across multiple formats and contextual cases.
 - Safe drill refusals and contradictory compliance.
@@ -516,8 +522,10 @@ This describes the development workflow, not a runtime Wispr Flow integration. T
 - [ ] Inspect evidence export and family sharing without disclosing real data.
 - [ ] Configure and verify WAF, shared quota protection and provider usage controls.
 - [ ] Check actual deployed security headers, validate CSP resource restrictions and enforce the compatible full policy.
-- [x] PR #10 merged into main.
-- [ ] Verify the resulting production deployment and live runtime behavior.
+- [x] PR #11 merged into main (includes PR #10 runtime hardening in its base).
+- [x] Keyless Docker build, startup, port and asset smoke checks passed on the recorded candidate.
+- [x] Vercel deployment status successful for the PR #11 merge commit.
+- [ ] Verify post-merge CI and live runtime behavior, including interactive Docker browser testing.
 
 See [finale validation protocol](docs/FINALE_VALIDATION.md) for reproducible acceptance criteria. Animation timings target responsive rendering; 60 FPS has not been measured on budget devices.
 
