@@ -23,9 +23,9 @@
   Everyday Access track
 </p>
 
-> **Release status:** This README describes the security-hardened candidate in PR #1. The public production URL runs the previously deployed release until that PR is merged and redeployed. The candidate has passed automated verification and a Vercel preview deployment; live device and provider validation remain release gates.
+> **Release status — 30 November 2026:** Security runtime hardening [PR #10](https://github.com/silent-knight19/Ruko-V_1/pull/10) is merged into `main` at [`5c08600`](https://github.com/silent-knight19/Ruko-V_1/commit/5c08600dbd065a32fac1b9c8db115c2eb6a50192). Its pre-merge CI and Vercel preview passed. Live production provider, Redis and browser validation remain outstanding.
 
-| 42/42 regression tests | 0 known npm vulnerabilities reported | 27 reachable revisions scanned | Vercel preview successful |
+| 43/43 regression tests | 0 known npm vulnerabilities reported | 50 reachable revisions scanned | Vercel preview successful |
 | :---: | :---: | :---: | :---: |
 
 <sub>Evidence snapshot: 29 Nov 2026, candidate 0bf49cd. Results are scoped to the linked CI run, not a production security certification.</sub>
@@ -71,6 +71,7 @@ Ruko is an assistive prototype, not an official fraud investigation service, ban
 
 | Capability | User experience |
 | --- | --- |
+| **First-visit guide** | Replayable Hindi/English four-step navigation, large controls, skip/back/next, screen-reader announcements and reduced-motion support. |
 | **One-tap Voice Check** | Describe a suspicious conversation, review the recognized transcript, then receive a bilingual risk verdict and spoken guidance. |
 | **Live Guardian** | Experimental, consent-based speakerphone monitoring on a nearby device; detect patterns in a bounded rolling transcript and preserve confirmed critical risk across the session. |
 | **Golden Hour & Evidence Kit** | If money has been sent, guide the user to the national cybercrime helpline **1930**, official reporting portal, and a reviewable evidence checklist/export. |
@@ -207,7 +208,7 @@ The browser, incoming transcripts, audio uploads, and model-generated output are
 | Credential disclosure in client bundle | Server-only production provider keys, DEV-only direct-provider paths, synthetic key canary scan | Verify real environment configuration; never set production secrets as `VITE_*` |
 | Prompt injection / unsafe model output | Bounded schema validation, allowed categories, transcript-grounded flags, deterministic instructions, local risk floor | Classification and playbook semantics can still be wrong |
 | Sensitive text reaching inference | Client and server best-effort contextual redaction; TTS proxy also redacts | Unknown formats and raw audio remain privacy risks |
-| Resource exhaustion / quota abuse | Per-IP and per-instance limits, body caps, deadlines, token caps, provider cooldowns | Shared Redis caps require configuration; WAF and billing controls are operational gates |
+| Resource exhaustion / quota abuse | Per-IP and per-instance limits, atomic shared per-client and global quotas, body caps, deadlines, token caps, provider cooldowns | Shared Redis caps require configuration; WAF and billing controls are operational gates |
 | Malformed media uploads | Supported MIME types, matching container signatures, byte limits | Container checks do not validate full codecs or duration |
 | Slow or oversized upstream responses | Abort deadlines through body consumption; bounded response body; upstream redirects rejected | Provider behavior and actual production latency need testing |
 | Cross-site browser API submission | Reject cross-site Fetch Metadata context; strict media-type checks | Not authentication; direct clients can still call public endpoints |
@@ -257,7 +258,7 @@ See [CI workflow](.github/workflows/ci.yml), [security scan](scripts/security-ch
 | Family practice word | Browser | In-memory session state; legacy persisted value removed |
 | Evidence Kit | Browser-generated text / clipboard / download | User chooses whether and where to save or share |
 | Family WhatsApp alert | User-initiated external action | WhatsApp receives the selected message; verify recipient and contents |
-| Quota counters | Function memory; optional Redis REST | Request counters, not conversation content |
+| Quota counters | Function memory; optional Redis REST | Request counters and token-derived hashed client identifiers, not raw IP addresses or conversation content |
 
 Redaction covers common Aadhaar, phone, card, PAN, UPI, OTP, PIN, CVV, contextual bank account, password and verification-code formats. It handles several Hindi/English spoken and separated-digit representations and strips selected invisible separators. It is best effort, not comprehensive anonymization.
 
@@ -289,7 +290,7 @@ Ruko is designed to degrade gracefully rather than make cloud inference a prereq
 | STT audio / multipart body | 4 MiB / 4 MiB + 32 KiB |
 | Buffered upstream response | 8 MiB |
 | AI generation | 2,048 completion/output tokens per request |
-| Provider deadlines | Analysis: 4.5 s per provider; TTS: 7 s; STT: 10 s |
+| Provider deadlines | Analysis: 8.5 s shared target, up to 4.5 s per provider; TTS: 7 s; STT: 10 s |
 | Qualifying provider failure cooldown | 30 seconds per instance |
 
 These are engineering limits, not measured latency or throughput claims. Browser playback is subject to autoplay restrictions, device voice availability and codec support. An offline cold start is not guaranteed.
@@ -395,19 +396,19 @@ The architecture targets free-tier operation for a hackathon-scale workload. No 
 
 ## Testing and engineering evidence
 
-### Verified candidate snapshot — 29 November 2026
+### Verified candidate snapshot — 30 November 2026
 
-The security-hardening implementation at [`0bf49cd`](https://github.com/silent-knight19/Ruko-V_1/commit/0bf49cd530b06bc6deee312eb6ba2c21c72fbe6a) completed the following checks in [GitHub Actions run 46287469678](https://github.com/silent-knight19/Ruko-V_1/actions/runs/46287469678):
+The PR #10 head at [`8d5d79a`](https://github.com/silent-knight19/Ruko-V_1/commit/8d5d79aeb2c7fbc074aace67ef901e67db7eaceb) completed the following checks in [GitHub Actions run 46349357074](https://github.com/silent-knight19/Ruko-V_1/actions/runs/46349357074):
 
 | Verification | Observed result |
 | --- | --- |
 | Clean dependency install | Passed |
-| Automated regression suite | **42 passed / 0 failed** |
-| TypeScript + Vite build | Passed; Vite build reported 4.37 s |
+| Automated regression suite | **43 passed / 0 failed** |
+| TypeScript + Vite build | Passed; Vite build reported 4.34 s |
 | Serverless API type checking | Passed |
 | Production npm audit | 0 known vulnerabilities reported |
 | Full npm audit | 0 known vulnerabilities reported |
-| High-signal Git history scan | 27 reachable revisions; no matches |
+| High-signal Git history scan | 50 reachable revisions; no matches |
 | Synthetic development-key canary check | No canary values found in production assets |
 | Vercel candidate preview | Successful commit deployment status |
 
@@ -494,7 +495,7 @@ This describes the development workflow, not a runtime Wispr Flow integration. T
 - Full CSP is report-only; shared quotas and platform WAF are configuration-dependent.
 - Automated tests and clean npm audit results do not replace live penetration testing, real device testing or independent security certification.
 
-### Candidate release checklist
+### Release verification checklist
 
 - [x] Regression, production build and API type checks passed on the recorded candidate.
 - [x] Dependency scans and scoped credential checks passed on the recorded candidate.
@@ -505,7 +506,10 @@ This describes the development workflow, not a runtime Wispr Flow integration. T
 - [ ] Inspect evidence export and family sharing without disclosing real data.
 - [ ] Configure and verify WAF, shared quota protection and provider usage controls.
 - [ ] Check actual deployed security headers, validate CSP resource restrictions and enforce the compatible full policy.
-- [ ] Merge and verify the production release after acceptance.
+- [x] PR #10 merged into main.
+- [ ] Verify the resulting production deployment and live runtime behavior.
+
+See [finale validation protocol](docs/FINALE_VALIDATION.md) for reproducible acceptance criteria. Animation timings target responsive rendering; 60 FPS has not been measured on budget devices.
 
 Further evaluation: a consent-based older-adult usability study, a labelled Hindi/Hinglish/English scam and benign-text benchmark, and measured local verdict and audio-start latency. No unmeasured success rates or prevented-loss figures are claimed.
 
