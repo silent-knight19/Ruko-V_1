@@ -65,6 +65,8 @@ function extractJson(raw: string, transcript: string): unknown {
 }
 
 async function handle(req: Request): Promise<Response> {
+  const deadline = Date.now() + 8500;
+  const remaining = () => Math.max(0, deadline - Date.now());
   if (req.method !== 'POST') {
     return new Response(JSON.stringify({ error: 'Method not allowed' }), {
       status: 405,
@@ -109,14 +111,15 @@ async function handle(req: Request): Promise<Response> {
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
   const geminiModel = process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
 
-  const quota = await checkSharedQuota('analyze');
+  const quota = await checkSharedQuota('analyze', req);
   if (quota) return quota;
   const errors: string[] = [];
 
-  if ((provider === 'auto' || provider === 'groq') && groqKey && !providerCoolingDown('groq-analysis')) {
+  if ((provider === 'auto' || provider === 'groq') && remaining() > 0 && groqKey && !providerCoolingDown('groq-analysis')) {
     try {
       const res = await fetchWithTimeout('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
+        signal: req.signal,
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${groqKey}`,
@@ -131,7 +134,7 @@ async function handle(req: Request): Promise<Response> {
             { role: 'user', content: `Transcript: ${maskedText}` },
           ],
         }),
-      }, 4500);
+      }, Math.min(4500, remaining()));
       if (!res.ok) { recordProviderFailure('groq-analysis', res.status); throw new Error('Groq failed'); }
       const json = (await res.json()) as {
         choices?: Array<{ message?: { content?: string } }>;
@@ -147,7 +150,7 @@ async function handle(req: Request): Promise<Response> {
     }
   }
 
-  if ((provider === 'auto' || provider === 'gemini') && geminiKey && !providerCoolingDown('gemini-analysis')) {
+  if ((provider === 'auto' || provider === 'gemini') && remaining() > 0 && geminiKey && !providerCoolingDown('gemini-analysis')) {
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
         geminiModel
@@ -164,13 +167,14 @@ async function handle(req: Request): Promise<Response> {
 
       const res = await fetchWithTimeout(url, {
         method: 'POST',
+        signal: req.signal,
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
           contents: [{ role: 'user', parts: [{ text: `Transcript: ${maskedText}` }] }],
           generationConfig,
         }),
-      }, 4500);
+      }, Math.min(4500, remaining()));
       if (!res.ok) { recordProviderFailure('gemini-analysis', res.status); throw new Error('Gemini failed'); }
       const json = (await res.json()) as {
         candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;

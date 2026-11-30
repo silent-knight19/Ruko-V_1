@@ -50,7 +50,7 @@ async function handle(req: Request): Promise<Response> {
   const header = new Uint8Array(await audio.slice(0, 16).arrayBuffer());
   if (!audioHeaderMatches(ext, header)) return jsonError('Invalid audio container', 415);
   if (providerCoolingDown('groq-stt')) return jsonError('Cloud transcription temporarily unavailable', 503);
-  const quota = await checkSharedQuota('stt');
+  const quota = await checkSharedQuota('stt', req);
   if (quota) return quota;
   const forward = new FormData();
   forward.append('file', audio, `speech.${ext}`);
@@ -62,6 +62,7 @@ async function handle(req: Request): Promise<Response> {
 
   const res = await fetchWithTimeout('https://api.groq.com/openai/v1/audio/transcriptions', {
     method: 'POST',
+    signal: req.signal,
     headers: {
       Authorization: `Bearer ${groqKey}`,
     },

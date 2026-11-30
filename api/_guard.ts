@@ -47,7 +47,7 @@ export function checkRateLimit(req: Request, maxPerMin = 30, scope = 'default'):
 // Optional shared quota. The default remains instance-local so existing deployments work.
 // With both server-only Upstash credentials configured, each endpoint has an atomic daily cap.
 // A configured limiter that fails is fail-closed for cloud requests; the browser still falls back locally.
-export async function checkSharedQuota(scope: 'analyze' | 'tts' | 'stt'): Promise<Response | null> {
+export async function checkSharedQuota(scope: 'analyze' | 'tts' | 'stt', req?: Request): Promise<Response | null> {
   const url = process.env.UPSTASH_REDIS_REST_URL?.trim();
   const token = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
   const required = process.env.RUKO_REQUIRE_SHARED_QUOTA === 'true';
@@ -60,14 +60,20 @@ export async function checkSharedQuota(scope: 'analyze' | 'tts' | 'stt'): Promis
   const day = now.slice(0, 10);
   const minute = now.slice(0, 16);
   const minuteLimit = { analyze: 25, tts: 40, stt: 10 }[scope];
-  const script = "local d=tonumber(redis.call('GET',KEYS[1]) or '0'); local m=tonumber(redis.call('GET',KEYS[2]) or '0'); if d>=tonumber(ARGV[1]) or m>=tonumber(ARGV[2]) then return 0 end; local a=redis.call('INCR',KEYS[1]); local b=redis.call('INCR',KEYS[2]); if a==1 then redis.call('EXPIRE',KEYS[1],172800) end; if b==1 then redis.call('EXPIRE',KEYS[2],120) end; return 1";
+  const forwarded = req?.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '';
+  const client = /^[0-9a-fA-F:.]{1,64}$/.test(forwarded) ? forwarded.toLowerCase() : 'unknown';
+  const clientLimit = { analyze: 15, tts: 25, stt: 8 }[scope];
+  const script = "local d=tonumber(redis.call('GET',KEYS[1]) or '0'); local m=tonumber(redis.call('GET',KEYS[2]) or '0'); local c=tonumber(redis.call('GET',KEYS[3]) or '0'); if d>=tonumber(ARGV[1]) or m>=tonumber(ARGV[2]) or c>=tonumber(ARGV[3]) then return 0 end; local a=redis.call('INCR',KEYS[1]); local b=redis.call('INCR',KEYS[2]); if a==1 then redis.call('EXPIRE',KEYS[1],172800) end; if b==1 then redis.call('EXPIRE',KEYS[2],120) end; local x=redis.call('INCR',KEYS[3]); if x==1 then redis.call('EXPIRE',KEYS[3],120) end; return 1";
   try {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token + ':' + client));
+    const clientKey = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
     const endpoint = new URL(url);
     if (endpoint.protocol !== 'https:' || !endpoint.hostname.endsWith('.upstash.io') || endpoint.username || endpoint.password) throw new Error('Invalid quota URL');
     const response = await fetchWithTimeout(endpoint.origin, {
       method: 'POST',
+      signal: req?.signal,
       headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-      body: JSON.stringify(['EVAL', script, '2', 'ruko:{quota:' + scope + '}:day:' + day, 'ruko:{quota:' + scope + '}:minute:' + minute, String(limit), String(minuteLimit)]),
+      body: JSON.stringify(['EVAL', script, '3', 'ruko:{quota:' + scope + '}:day:' + day, 'ruko:{quota:' + scope + '}:minute:' + minute, 'ruko:{quota:' + scope + '}:client:' + minute + ':' + clientKey, String(limit), String(minuteLimit), String(clientLimit)]),
       redirect: 'error',
     }, 1500);
     if (!response.ok) throw new Error('Quota backend unavailable');
@@ -166,7 +172,10 @@ export async function fetchWithTimeout(
   timeoutMs = 8000
 ): Promise<Response> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const abort = () => controller.abort();
+  if (init.signal?.aborted) controller.abort();
+  init.signal?.addEventListener('abort', abort, { once: true });
+  const timer = setTimeout(abort, timeoutMs);
   try {
     const upstream = await fetch(url, { ...init, redirect: 'error', signal: controller.signal });
     // Keep the timeout active until the entire upstream body has been consumed.
@@ -178,5 +187,6 @@ export async function fetchWithTimeout(
     return new Response(bytes.byteLength ? bytes : null, { status: upstream.status, headers });
   } finally {
     clearTimeout(timer);
+    init.signal?.removeEventListener('abort', abort);
   }
 }
