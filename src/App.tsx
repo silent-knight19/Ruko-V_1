@@ -167,7 +167,7 @@ export function App() {
     listener.start(
       {
         lang: lang === 'hi' ? 'hi-IN' : 'en-IN',
-        continuous: true,
+        continuous: false,
         silenceMs: 1800,
         initialWaitMs: 5000,
         maxMs: 30000,
