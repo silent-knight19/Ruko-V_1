@@ -213,7 +213,9 @@ export class VoiceListener {
       this.recognition = rec;
       rec.lang = options.lang ?? 'hi-IN';
       rec.continuous = options.continuous ?? true;
-      rec.interimResults = true;
+      // Chromium Android continuous mode promotes native partial results to finals.
+      // Request only final results there; retain continuous dictation and desktop interim UX.
+      rec.interimResults = !(rec.continuous && /Android/i.test(typeof navigator === 'undefined' ? '' : navigator.userAgent));
       rec.maxAlternatives = 1;
 
       rec.onresult = (event) => {
@@ -226,17 +228,6 @@ export class VoiceListener {
           return;
         }
         if (this.active) resetSilenceTimer(options.silenceMs ?? 1500);
-
-        // Single-utterance mode uses the latest hypothesis, never concatenated snapshots.
-        if (options.continuous === false && !autoRestart) {
-          const latest = event.results[event.results.length - 1];
-          if (!latest) return;
-          const text = bound((latest[0]?.transcript ?? '').trim());
-          if (!text) return;
-          if (latest.isFinal) accumulatedFinal = text;
-          callbacks.onTranscript(text, latest.isFinal, accumulatedFinal);
-          return;
-        }
 
         // Recognition events are indexed snapshots, not append-only deltas.
         for (const i of slots.keys()) if (i >= event.results.length) slots.delete(i);
