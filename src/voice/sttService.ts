@@ -162,6 +162,9 @@ export class VoiceListener {
     this.currentCallbacks = callbacks;
 
     const autoRestart = Boolean(options.autoRestart);
+    // Android native recognition can end independently of the user's recording session.
+    const manualAndroid = !autoRestart && options.continuous !== false && /Android/i.test(typeof navigator === 'undefined' ? '' : navigator.userAgent);
+    const restartNative = autoRestart || manualAndroid;
     let accumulatedFinal = '';
     let speechActive = false;
     const bound = (text: string) => autoRestart ? text.slice(-MAX_TRANSCRIPT_CHARS) : text.slice(0, MAX_TRANSCRIPT_CHARS);
@@ -187,7 +190,7 @@ export class VoiceListener {
     };
 
     const resetSilenceTimer = (ms: number) => {
-      if (autoRestart || speechActive || ms <= 0 || isStale()) return;
+      if (restartNative || speechActive || ms <= 0 || isStale()) return;
       if (this.silenceTimer) window.clearTimeout(this.silenceTimer);
       this.silenceTimer = window.setTimeout(() => {
         triggerFinish();
@@ -195,7 +198,7 @@ export class VoiceListener {
     };
 
     const scheduleRestart = () => {
-      if (!this.active || isStale() || !autoRestart) return;
+      if (!this.active || isStale() || !restartNative) return;
       if (this.restartTimer) window.clearTimeout(this.restartTimer);
       this.restartTimer = window.setTimeout(() => {
         if (this.active && !isStale()) {
@@ -275,7 +278,7 @@ export class VoiceListener {
         if (isStale() || this.endFired || this.recognition !== rec) return;
 
         // In live continuous mode, ignore transient no-speech/aborted and keep listening
-        if (autoRestart && (event.error === 'no-speech' || event.error === 'aborted')) {
+        if (restartNative && this.active && (event.error === 'no-speech' || event.error === 'aborted')) {
           scheduleRestart();
           return;
         }
@@ -297,7 +300,7 @@ export class VoiceListener {
 
       rec.onend = () => {
         if (isStale() || this.endFired || this.recognition !== rec) return;
-        if (autoRestart && this.active) {
+        if (restartNative && this.active) {
           scheduleRestart();
           return;
         }
