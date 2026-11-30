@@ -114,8 +114,8 @@ export function NoticeAndSafeWord({
                 onClick={() =>
                   speakText(
                     lang === 'hi'
-                      ? 'खतरे के मजबूत संकेत मिले हैं। भारत में कोई भी पुलिस या CBI WhatsApp पर गिरफ्तारी वारंट नहीं भेजती — आधिकारिक नंबर से खुद जांचें।'
-                      : 'Strong scam signs detected. Indian police or CBI never send arrest warrants on WhatsApp — verify independently via official channels.',
+                      ? 'खतरे के मजबूत संकेत मिले हैं। संदेश से मिले वारंट या समन की प्रामाणिकता साबित नहीं होती। आधिकारिक नंबर से खुद जांचें।'
+                      : 'Strong scam signs detected. A warrant or summons received by message is not proof of authenticity. Verify independently via official channels.',
                     lang
                   )
                 }
@@ -126,8 +126,8 @@ export function NoticeAndSafeWord({
             </div>
             <p className="mt-1.5 text-sm text-red-50">
               {lang === 'hi'
-                ? 'कोई भी भारतीय अदालत, पुलिस या CBI WhatsApp पर गिरफ्तारी वारंट नहीं भेजती और न ही वीडियो कॉल पर पैसे मांगती है।'
-                : 'No Indian court, police, or CBI sends arrest warrants on WhatsApp or demands money on video calls.'}
+                ? 'गिरफ्तारी से बचने या कथित आपराधिक मामले को निपटाने के लिए कॉल पर पैसे न भेजें। आधिकारिक माध्यम से खुद जांचें।'
+                : 'Never transfer money over a call to avoid arrest or settle an alleged criminal case. Verify independently through official channels.'}
             </p>
           </div>
         )}

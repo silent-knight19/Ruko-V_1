@@ -41,7 +41,7 @@
 @keyframes screen-enter {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -50,7 +50,7 @@
 }
 
 .animate-screen-enter {
-  animation: screen-enter 280ms var(--ease-out-expo) both;
+  animation: screen-enter 220ms var(--ease-out-quart) both;
 }
 
 @keyframes verdict-reveal {
@@ -65,7 +65,7 @@
 }
 
 .animate-verdict-reveal {
-  animation: verdict-reveal 360ms var(--ease-out-expo) both;
+  animation: verdict-reveal 240ms var(--ease-out-quart) both;
 }
 
 @keyframes pulse-ring {
@@ -111,7 +111,7 @@
 
   .animate-screen-enter,
   .animate-verdict-reveal {
-    animation: screen-enter 150ms ease-out both;
+    animation: none !important;
     transform: none !important;
   }
 
@@ -119,4 +119,24 @@
   .animate-emergency-flash {
     animation: none;
   }
+}
+
+/* Short, compositor-friendly interaction feedback. Avoid transitioning layout
+   or allocating permanent GPU layers across the page. */
+@media (prefers-reduced-motion: no-preference) {
+  button:not(:disabled), a[href] {
+    transition-property: color, background-color, border-color, opacity, transform, scale, translate;
+    transition-duration: 160ms;
+    transition-timing-function: var(--ease-out-quart);
+  }
+  button:not(:disabled):active {
+    scale: 0.98;
+  }
+  .ruko-nav-indicator {
+    transition: transform 240ms var(--ease-out-quart);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  button:not(:disabled):active { scale: none !important; }
+  .ruko-nav-indicator { transition: none !important; }
 }
