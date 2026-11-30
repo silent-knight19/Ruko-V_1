@@ -1,4 +1,15 @@
 <p align="center">
+
+## Judge quick start — Docker (no API keys)
+
+```bash
+git clone https://github.com/silent-knight19/Ruko-V_1.git
+cd Ruko-V_1
+docker compose up --build
+```
+
+Open http://localhost:3000. No `.env` file or API keys are required. The container serves the production frontend; cloud API routes intentionally return HTTP 503 so the app can use its local fallback. Browser speech recognition may require internet access and browser support; optional local voice models may require an initial download. The hosted Vercel deployment provides configured cloud APIs separately. Stop with `docker compose down`.
+
   <img src="public/ruko-logo.png" alt="Ruko logo" width="108" />
 </p>
 
