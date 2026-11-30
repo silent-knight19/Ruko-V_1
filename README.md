@@ -328,7 +328,6 @@ git clone https://github.com/silent-knight19/Ruko-V_1.git
 cd Ruko-V_1
 
 # To review the security-hardened candidate before it is merged:
-git switch --track origin/audit/security-safety-hardening
 
 npm ci
 npm run dev
