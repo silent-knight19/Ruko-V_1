@@ -39,3 +39,30 @@ jobs:
       - name: Full dependency audit
         continue-on-error: true
         run: npm audit
+
+  judge-startup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build and start without secrets
+        run: |
+          test ! -f .env
+          docker compose up --build -d
+      - name: Verify judge port and static assets
+        run: |
+          curl --retry 20 --retry-connrefused --retry-delay 2 -fsS http://localhost:3000/ -o /tmp/ruko-index.html
+          grep -q 'id="root"' /tmp/ruko-index.html
+          asset=$(grep -oE '/assets/[^"]+\.js' /tmp/ruko-index.html | head -1)
+          test -n "$asset"
+          curl -fsS "http://localhost:3000$asset" -o /tmp/ruko-app.js
+          test -s /tmp/ruko-app.js
+          test "$(curl -s -o /tmp/ruko-api.json -w '%{http_code}' http://localhost:3000/api/analyze)" = 503
+      - name: Container logs
+        if: failure()
+        run: docker compose logs
+      - name: Stop containers
+        if: always()
+        run: docker compose down
