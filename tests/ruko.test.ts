@@ -568,3 +568,49 @@ test('Hinglish safety advice does not erase a subsequent credential demand', () 
   assert.notEqual(analyzeTranscript(advice).verdict, 'very_likely_scam');
   assert.equal(analyzeTranscript(advice + ' OTP batao.').verdict, 'very_likely_scam');
 });
+
+
+test('mobile speech snapshots reconcile cumulative Hindi and preserve distinct repeated utterances', async () => {
+  const { VoiceListener } = await import('../src/voice/sttService');
+  let rec: any;
+  class MockRecognition {
+    constructor() { rec = this; }
+    start() {}
+    stop() {}
+    abort() {}
+  }
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+    SpeechRecognition: MockRecognition, setTimeout, clearTimeout,
+  } });
+  const listener = new VoiceListener();
+  const seen: string[] = [];
+  try {
+    listener.start({ autoRestart: true }, {
+      onTranscript: text => seen.push(text), onEnd() {}, onError() {},
+    });
+    const slot = (transcript: string, isFinal = true) => ({ 0: { transcript }, isFinal });
+    const emit = (resultIndex: number, ...results: any[]) => rec.onresult({ resultIndex, results });
+    const a = slot('मुझे');
+    const b = slot('मुझे व्हाट्सएप');
+    const c = slot('मुझे व्हाट्सएप पर एक कॉल आया');
+    emit(0, a);
+    emit(1, a, b);
+    emit(2, a, b, c);
+    assert.equal(seen.at(-1), 'मुझे व्हाट्सएप पर एक कॉल आया');
+    emit(0, a, b, c);
+    assert.equal(seen.at(-1), 'मुझे व्हाट्सएप पर एक कॉल आया');
+    emit(3, a, b, c, slot('पैसे भेजो', false));
+    emit(3, a, b, c, slot('दस हजार रुपये भेजो'));
+    assert.equal(seen.at(-1), 'मुझे व्हाट्सएप पर एक कॉल आया दस हजार रुपये भेजो');
+    emit(4, a, b, c, slot('दस हजार रुपये भेजो'), slot('दस हजार रुपये भेजो'));
+    assert.equal(seen.at(-1), 'मुझे व्हाट्सएप पर एक कॉल आया दस हजार रुपये भेजो दस हजार रुपये भेजो');
+    listener.stop();
+    emit(5, a, b, c, slot('दस हजार रुपये भेजो'), slot('दस हजार रुपये भेजो'), slot('अभी'));
+    assert.ok(seen.at(-1)?.endsWith('अभी'));
+  } finally {
+    listener.abort();
+    if (original) Object.defineProperty(globalThis, 'window', original);
+    else Reflect.deleteProperty(globalThis, 'window');
+  }
+});
