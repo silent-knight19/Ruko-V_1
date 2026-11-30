@@ -60,10 +60,11 @@ async function handle(req: Request): Promise<Response> {
     : 'https://api.deepgram.com/v1/speak';
 
   if (providerCoolingDown('deepgram')) return jsonError('Cloud speech temporarily unavailable', 503);
-  const quota = await checkSharedQuota('tts');
+  const quota = await checkSharedQuota('tts', req);
   if (quota) return quota;
   const dgRes = await fetchWithTimeout(`${base}?model=${encodeURIComponent(model)}`, {
     method: 'POST',
+    signal: req.signal,
     headers: {
       Authorization: `Token ${apiKey}`,
       'Content-Type': 'application/json',
