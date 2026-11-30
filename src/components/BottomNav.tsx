@@ -18,10 +18,11 @@ export function BottomNav({ activeTab, onSelectTab, lang }: BottomNavProps) {
 
   return (
     <nav
-      className="fixed bottom-0 left-0 right-0 z-30 border-t-2 border-[#D6CFC4] bg-[#FAF7F2]/98 px-3 py-2 backdrop-blur md:bottom-5 md:left-1/2 md:right-auto md:w-full md:max-w-lg md:-translate-x-1/2 md:rounded-3xl md:border-2 md:p-2.5 md:shadow-xl"
+      className="fixed bottom-0 left-0 right-0 z-30 border-t-2 border-[#D6CFC4] bg-[#FAF7F2] px-3 py-2 md:bottom-5 md:left-1/2 md:right-auto md:w-full md:max-w-lg md:-translate-x-1/2 md:rounded-3xl md:border-2 md:p-2.5 md:shadow-xl"
       aria-label={lang === 'hi' ? 'मुख्य नेविगेशन' : 'Primary Navigation'}
     >
-      <div className="mx-auto grid max-w-xl grid-cols-3 gap-2.5">
+      <div className="relative mx-auto grid max-w-xl grid-cols-3 gap-2.5">
+        <span aria-hidden="true" className="ruko-nav-indicator pointer-events-none absolute inset-y-0 left-0 w-[calc((100%_-_1.25rem)/3)] rounded-2xl bg-red-700" style={{ transform: `translateX(calc(${items.findIndex(item => item.id === activeTab)} * (100% + 0.625rem)))` }} />
         {items.map((item) => {
           const Icon = item.icon;
           const isActive = activeTab === item.id;
@@ -31,10 +32,10 @@ export function BottomNav({ activeTab, onSelectTab, lang }: BottomNavProps) {
               type="button"
               onClick={() => onSelectTab(item.id)}
               aria-current={isActive ? 'page' : undefined}
-              className={`flex min-h-[72px] flex-col items-center justify-center gap-1 rounded-2xl border-2 px-2 py-2 text-sm font-extrabold transition-all duration-200 ease-out active:scale-95 ${
+              className={`relative flex min-h-[72px] flex-col items-center justify-center gap-1 rounded-2xl border-2 px-2 py-2 text-sm font-extrabold transition-colors duration-200 ease-out ${
                 isActive
-                  ? 'border-red-800 bg-red-700 text-white shadow-md'
-                  : 'border-[#D6CFC4] bg-white text-stone-900 hover:-translate-y-0.5 hover:border-stone-500 hover:bg-[#F2ECE1]'
+                  ? 'border-transparent bg-transparent text-white'
+                  : 'border-[#D6CFC4] bg-white text-stone-900 hover:border-stone-500 hover:bg-[#F2ECE1]'
               }`}
             >
               <Icon
