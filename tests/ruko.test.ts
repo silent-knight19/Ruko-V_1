@@ -490,6 +490,9 @@ test('configured shared quota uses an atomic command and blocks an exhausted bud
     t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
       const body = JSON.parse(String(init.body));
       assert.equal(body[0], 'EVAL');
+      assert.equal(body[2], '3');
+      assert.match(body[5], /:client:.*:[a-f0-9]{64}$/);
+      assert.equal(body[8], '15');
       assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer synthetic-test-token');
       return Response.json({ result: 0 });
     });
@@ -515,4 +518,17 @@ test('contextual redaction handles quoted multiword credentials and invisible se
 });
 test('passive notice does not suppress explicit payment to caller', () => {
   assert.equal(analyzeTranscript('SBI refund has been credited to your account. Pay me.').verdict, 'very_likely_scam');
+});
+
+
+test('upstream fetch propagates caller cancellation', async (t) => {
+  const caller = new AbortController();
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    return new Promise<Response>((_, reject) => {
+      init.signal?.addEventListener('abort', () => reject(new Error('caller cancelled')), { once: true });
+    });
+  });
+  const pending = fetchWithTimeout('https://example.test', { signal: caller.signal }, 5000);
+  caller.abort();
+  await assert.rejects(pending, /caller cancelled/);
 });
