@@ -721,8 +721,8 @@ export function App() {
             </h2>
             <p className="mt-1 text-sm text-stone-500">
               {lang === 'hi'
-                ? 'चुप होने पर अपने आप रुक जाएगा • असली OTP/PIN न बोलें'
-                : 'Stops automatically when you pause • Do not speak real OTP/PIN'}
+                ? 'बात पूरी होने पर सुनना रोकें दबाएं • असली OTP/PIN न बोलें'
+                : 'Press Stop when finished • Do not speak real OTP/PIN'}
             </p>
 
             <div className="mt-5 min-h-[90px] rounded-2xl bg-stone-100 p-4 text-left text-lg font-medium text-stone-900">
