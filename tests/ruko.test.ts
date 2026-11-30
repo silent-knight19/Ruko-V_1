@@ -655,9 +655,16 @@ test('Android final-only speech does not stop during delayed recognition results
   assert.deepEqual([...timers.values()].map(t => t.ms), [30000]);
   assert.equal(stops, 0);
   rec.onspeechend();
-  assert.ok([...timers.values()].some(t => t.ms === 1800));
+  assert.deepEqual([...timers.values()].map(t => t.ms), [30000]);
   rec.onspeechstart();
   assert.deepEqual([...timers.values()].map(t => t.ms), [30000]);
+  const old = rec;
+  rec.onend();
+  const restart = [...timers.values()].find(t => t.ms === 250);
+  assert.ok(restart);
+  restart.fn();
+  assert.notEqual(rec, old);
+  assert.equal(stops, 0);
  } finally {
   listener.abort();
   if (w) Object.defineProperty(globalThis, 'window', w); else Reflect.deleteProperty(globalThis, 'window');
