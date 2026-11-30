@@ -19,6 +19,7 @@ import {
   Square,
   Store,
 } from 'lucide-react';
+import { FirstVisitGuide } from './components/FirstVisitGuide';
 import { ActionPaths } from './components/ActionPaths';
 import { BottomNav, type MainTab } from './components/BottomNav';
 import { LiveGuardian } from './components/LiveGuardian';
@@ -318,6 +319,9 @@ export function App() {
       />
 
       <main className="mx-auto max-w-6xl px-4 pt-6 sm:px-6 lg:px-8">
+        <div hidden={screen !== 'home'}>
+          <FirstVisitGuide lang={lang} activeTab={activeTab} onNavigate={goHome} />
+        </div>
         <div
           key={screen === 'home' ? `home-${activeTab}` : screen}
           className="animate-screen-enter"
