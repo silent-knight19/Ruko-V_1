@@ -5,6 +5,7 @@ export type SttErrorCode = 'unsupported' | 'mic_blocked' | 'no_speech' | 'networ
 export interface SttCallbacks {
   onTranscript: (text: string, isFinal: boolean, confirmedText?: string) => void;
   onEnd: () => void;
+  onSpeechActivity?: (speaking: boolean) => void;
   onError: (code: SttErrorCode) => void;
 }
 
@@ -224,15 +225,18 @@ export class VoiceListener {
       rec.interimResults = !(rec.continuous && /Android/i.test(typeof navigator === 'undefined' ? '' : navigator.userAgent));
       rec.maxAlternatives = 1;
       speechActive = false;
+      callbacks.onSpeechActivity?.(false);
       rec.onspeechstart = () => {
         if (!this.active || isStale() || this.recognition !== rec) return;
         speechActive = true;
+        callbacks.onSpeechActivity?.(true);
         if (this.silenceTimer !== null) window.clearTimeout(this.silenceTimer);
         this.silenceTimer = null;
       };
       rec.onspeechend = () => {
         if (!this.active || isStale() || this.recognition !== rec) return;
         speechActive = false;
+        callbacks.onSpeechActivity?.(false);
         resetSilenceTimer(options.silenceMs ?? 1500);
       };
 
@@ -300,6 +304,7 @@ export class VoiceListener {
 
       rec.onend = () => {
         if (isStale() || this.endFired || this.recognition !== rec) return;
+        callbacks.onSpeechActivity?.(false);
         if (restartNative && this.active) {
           scheduleRestart();
           return;

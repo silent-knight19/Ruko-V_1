@@ -140,3 +140,17 @@
   button:not(:disabled):active { scale: none !important; }
   .ruko-nav-indicator { transition: none !important; }
 }
+
+/* Speech-event-driven visual feedback; decorative bars are not a volume meter. */
+.ruko-listen-orb { position:relative; width:112px; height:112px; margin: 12px auto 0; display:grid; place-items:center; isolation:isolate; }
+.ruko-listen-core { position:relative; z-index:1; width:100%; height:100%; display:grid; place-items:center; border-radius:50%; background:#fee2e2; color:#b91c1c; transition:background 220ms ease,color 220ms ease,transform 220ms ease; }
+.ruko-listen-orb.is-speaking .ruko-listen-core { background:#b91c1c; color:white; transform:scale(1.06); }
+.ruko-listen-ring { position:absolute; inset:0; border:2px solid #dc2626; border-radius:50%; opacity:0; pointer-events:none; }
+.ruko-listen-orb.is-speaking .ruko-listen-ring { animation:ruko-speech-ring 1.6s ease-out infinite; }
+.ruko-listen-orb.is-speaking .ruko-listen-ring-delay { animation-delay:-.8s; }
+.ruko-listen-wave { height:34px; display:flex; align-items:center; justify-content:center; gap:5px; margin-top:18px; }
+.ruko-listen-wave span { width:5px; height:28px; border-radius:8px; background:#a8a29e; transform:scaleY(.18); transition:transform 180ms ease,background 180ms ease; }
+.ruko-listen-wave.is-speaking span { background:#b91c1c; animation:ruko-speech-bar .7s ease-in-out infinite alternate; }
+@keyframes ruko-speech-ring { from {transform:scale(1);opacity:.45} to {transform:scale(1.55);opacity:0} }
+@keyframes ruko-speech-bar { from {transform:scaleY(.25)} to {transform:scaleY(1)} }
+@media(prefers-reduced-motion:reduce) { .ruko-listen-core,.ruko-listen-wave span {transition:none!important;animation:none!important} .ruko-listen-ring {animation:none!important} .ruko-listen-wave.is-speaking span {transform:scaleY(.65)} }

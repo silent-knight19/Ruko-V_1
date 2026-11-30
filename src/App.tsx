@@ -63,6 +63,7 @@ export function App() {
   const [transcript, setTranscript] = useState('');
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [speechActive, setSpeechActive] = useState(false);
   const [sttError, setSttError] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
   const [showTypingBox, setShowTypingBox] = useState(false);
@@ -139,6 +140,7 @@ export function App() {
   };
 
   const startQuickCheck = () => {
+    setSpeechActive(false);
     listenerRef.current?.abort();
     analysisSessionRef.current += 1;
     setIsAnalyzing(false);
@@ -173,11 +175,13 @@ export function App() {
         maxMs: 30000,
       },
       {
+        onSpeechActivity: setSpeechActive,
         onTranscript: (text) => {
           latestText = text;
           setTranscript(text);
         },
         onEnd: () => {
+          setSpeechActive(false);
           const cleaned = latestText.trim();
           const words = cleaned.split(/\s+/).filter(Boolean).length;
           if (!cleaned) {
@@ -212,6 +216,7 @@ export function App() {
           }
         },
         onError: (code) => {
+          setSpeechActive(false);
           if (code === 'mic_blocked' || code === 'unsupported') {
             setShowTypingBox(true);
             setSttError(
@@ -233,6 +238,7 @@ export function App() {
   };
 
   const stopListeningEarly = () => {
+    setSpeechActive(false);
     listenerRef.current?.stop();
   };
 
@@ -712,12 +718,17 @@ export function App() {
 
         {/* ==================== SUB-SCREENS ==================== */}
         {screen === 'listening' && (
-          <div className="rounded-3xl border border-stone-200 bg-white p-8 text-center shadow-sm">
-            <div className="mx-auto flex h-28 w-28 items-center justify-center rounded-full bg-red-100 text-red-700">
-              <Mic className="h-12 w-12 animate-pulse" />
+          <div className="rounded-3xl border border-stone-200 bg-white p-4 text-center shadow-sm sm:p-8">
+            <div className={`ruko-listen-orb ${speechActive ? "is-speaking" : ""}`} aria-hidden="true">
+              <span className="ruko-listen-ring" />
+              <span className="ruko-listen-ring ruko-listen-ring-delay" />
+              <span className="ruko-listen-core"><Mic className="h-12 w-12" /></span>
             </div>
-            <h2 className="mt-4 text-2xl font-extrabold text-stone-900">
-              {lang === 'hi' ? 'Ruko सुन रहा है...' : 'Ruko is listening...'}
+            <div className={`ruko-listen-wave ${speechActive ? "is-speaking" : ""}`} aria-hidden="true">
+              {[0,1,2,3,4,5,6].map(i => <span key={i} style={{ animationDelay: `${i * -85}ms` }} />)}
+            </div>
+            <h2 role="status" aria-live="polite" className="mt-4 min-h-[3.5rem] text-2xl font-extrabold text-stone-900 sm:min-h-0">
+              {speechActive ? (lang === 'hi' ? 'आपकी आवाज़ सुन रहा है' : 'Hearing your voice') : (lang === 'hi' ? 'Ruko सुनने के लिए तैयार है' : 'Ruko is ready to listen')}
             </h2>
             <p className="mt-1 text-sm text-stone-500">
               {lang === 'hi'
@@ -725,7 +736,7 @@ export function App() {
                 : 'Press Stop when finished • Do not speak real OTP/PIN'}
             </p>
 
-            <div className="mt-5 min-h-[90px] rounded-2xl bg-stone-100 p-4 text-left text-lg font-medium text-stone-900">
+            <div className="mt-5 min-h-[90px] max-h-48 overflow-y-auto break-words rounded-2xl bg-stone-100 p-4 text-left text-lg font-medium text-stone-900">
               {transcript || (
                 <span className="text-stone-400">
                   {lang === 'hi' ? 'बोलिए...' : 'Speak now...'}
@@ -735,7 +746,7 @@ export function App() {
 
             <button
               onClick={stopListeningEarly}
-              className="mt-6 inline-flex min-h-[56px] items-center gap-2 rounded-2xl bg-stone-900 px-8 py-3 text-lg font-extrabold text-white"
+              className="mt-6 inline-flex min-h-[56px] w-full items-center justify-center gap-2 rounded-2xl bg-stone-900 px-6 py-3 text-lg font-extrabold text-white sm:w-auto"
             >
               <Square className="h-5 w-5" />
               {lang === 'hi' ? 'सुनना रोकें' : 'Stop'}
