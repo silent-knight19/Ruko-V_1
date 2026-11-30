@@ -407,7 +407,7 @@ export function analyzeTranscript(rawText: string): AnalysisResult {
   if (hadSensitiveData && !isInformationalOtpWarning) dangerScore += 20;
   dangerScore = Math.min(100, dangerScore);
 
-  const directCredentialRequest = hasExplicitCredentialDemand && categoriesPresent.includes('sensitive_data');
+  const directCredentialRequest = /(?:\b(?:otp|pin|cvv|password)\b|ओटीपी|पिन|पासवर्ड)\s+(?:batao|batayein|bhejo|बताओ|बताइए|भेजो)(?![\p{L}\p{M}])/iu.test(nonNegatedText) && categoriesPresent.includes('sensitive_data');
   const hasCriticalAsk =
     (categoriesPresent.includes('payment') && !isPassiveNotice) ||
     (categoriesPresent.includes('sensitive_data') && !isInformationalOtpWarning) ||
