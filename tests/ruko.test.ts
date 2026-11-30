@@ -614,3 +614,39 @@ test('mobile speech snapshots reconcile cumulative Hindi and preserve distinct r
     else Reflect.deleteProperty(globalThis, 'window');
   }
 });
+
+
+test('quick voice check replaces revised mobile hypotheses rather than appending them', async () => {
+  const { VoiceListener } = await import('../src/voice/sttService');
+  let rec: any;
+  class MockRecognition {
+    constructor() { rec = this; }
+    start() {}
+    stop() {}
+    abort() {}
+  }
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+    SpeechRecognition: MockRecognition, setTimeout, clearTimeout,
+  } });
+  const listener = new VoiceListener();
+  const seen: string[] = [];
+  try {
+    listener.start({ continuous: false }, {
+      onTranscript: text => seen.push(text), onEnd() {}, onError() {},
+    });
+    assert.equal(rec.continuous, false);
+    const slot = (transcript: string, isFinal = false) => ({ 0: { transcript }, isFinal });
+    const a = slot('मुझे वाट्सएप पर', true);
+    const b = slot('मुझे व्हाट्सएप पर एक कॉल आया');
+    const c = slot('मुझे व्हाट्सएप पर एक कॉल आया और उसने पैसे मांगे', true);
+    rec.onresult({ resultIndex: 0, results: [a] });
+    rec.onresult({ resultIndex: 1, results: [a, b] });
+    rec.onresult({ resultIndex: 2, results: [a, b, c] });
+    assert.equal(seen.at(-1), c[0].transcript);
+  } finally {
+    listener.abort();
+    if (original) Object.defineProperty(globalThis, 'window', original);
+    else Reflect.deleteProperty(globalThis, 'window');
+  }
+});
